@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>자기주도 학습 플래너</title>
+<meta name="claude:search" content="학원 시간표가 들어간 주간 캘린더와 자동 공부 계획표가 있는 자기주도 학습 관리 앱입니다. 수업 칸을 눌러 출결(수업·영상·결석), 수업 주제, 숙제와 예상 시간, 영상 링크를 기록하면 비는 시간에 맞춰 날짜별 공부 계획을 세워 줍니다. 오늘과 일주일 계획을 체크리스트로 보고, 개인 공부도 추가할 수 있는 스터디 플래너입니다.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="description" content="학원 시간표 캘린더, 숙제 기록, 자동 공부 계획, 개인 공부 관리">
+<meta name="theme-color" content="#f5f4f0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111214" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="학습플래너">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <nav id="nav" aria-label="메뉴">
+    <button type="button" data-tab="cal" class="on">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8.5 3v4M15.5 3v4"/></svg>
+      <span>캘린더</span>
+    </button>
+    <button type="button" data-tab="plan">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5l1.6 1.6L8.5 5M4 12.5l1.6 1.6L8.5 11M4 18.5l1.6 1.6L8.5 17M11.5 6.5h8.5M11.5 12.5h8.5M11.5 18.5h8.5"/></svg>
+      <span>공부 계획</span><i id="nav-badge" hidden></i>
+    </button>
+    <button type="button" data-tab="per">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v15H7.5A2.5 2.5 0 0 0 5 20.5zM5 20.5A2.5 2.5 0 0 0 7.5 23H19M9 7.5h6"/></svg>
+      <span>개인 공부</span>
+    </button>
+  </nav>
+
+  <main>
+    <!-- 1. 캘린더 -->
+    <section id="v-cal" class="view on" aria-label="캘린더">
+      <header class="top">
+        <div class="row">
+          <h1 id="cal-title">캘린더</h1>
+          <div class="sp"></div>
+          <button type="button" id="cal-today" class="chip">오늘</button>
+          <button type="button" id="cal-prev" class="ib" aria-label="이전 주"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+          <button type="button" id="cal-next" class="ib" aria-label="다음 주"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+          <button type="button" class="ib set-btn" aria-label="설정"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg></button>
+        </div>
+        <p id="cal-sub" class="sub"></p>
+      </header>
+      <div id="install-tip" class="tip" hidden></div>
+      <div id="cal" class="cal"></div>
+    </section>
+
+    <!-- 2. 공부 계획 -->
+    <section id="v-plan" class="view" aria-label="공부 계획">
+      <header class="top">
+        <div class="row">
+          <h1>공부 계획</h1>
+          <div class="sp"></div>
+          <button type="button" id="pl-missed" class="chip">못 한 일 <b id="pl-mc">0</b></button>
+          <button type="button" class="ib set-btn" aria-label="설정"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg></button>
+        </div>
+        <div class="seg" role="tablist" aria-label="보기 선택">
+          <button type="button" id="pv-today" role="tab" class="on">오늘</button>
+          <button type="button" id="pv-week" role="tab">일주일</button>
+        </div>
+      </header>
+      <div id="plan-body" class="wrap"></div>
+    </section>
+
+    <!-- 3. 개인 공부 -->
+    <section id="v-per" class="view" aria-label="개인 공부">
+      <header class="top">
+        <div class="row">
+          <h1>개인 공부</h1>
+          <div class="sp"></div>
+          <button type="button" class="ib set-btn" aria-label="설정"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg></button>
+        </div>
+      </header>
+      <div id="per-body" class="wrap"></div>
+      <button type="button" id="per-add" class="fab" aria-label="개인 공부 추가"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>추가</span></button>
+    </section>
+  </main>
+</div>
+
+<div id="layer"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="main.js"></script>
+</body>
+</html>
