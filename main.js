@@ -6,7 +6,7 @@
    데이터는 이 기기(브라우저)의 localStorage 에 저장됩니다.
    ===================================================================== */
 
-const APP_VER = '1.6.0';
+const APP_VER = '1.6.1';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
@@ -862,13 +862,7 @@ function bindLinks(box, list) {
   return { add() { const x = newLk(); list.push(x); draw(); const el = $('#u-' + x.id); if (el) el.focus(); } };
 }
 
-function dueHtml(c, d, r) {
-  const w = hwWin(c, d, r);
-  const why = w.rule === 'custom' ? '직접 정한 마감일' : '수업 날부터 일주일';
-  const pre = w.pre && w.pe >= w.pref
-    ? `<p>방학 전 주말 수업이라 다음 주 월~목(${mdw(w.pref)}~${mdw(w.pe)})${w.pref < VAC ? ' 8교시·야자 시간' : ''}에 나눠서 계획해요.</p>` : '';
-  return `<p>마감 <b>${kd(w.dd)}</b>까지 · ${why}</p>${pre}`;
-}
+const dueHtml = (c, d, r) => `<p>마감 <b>${kd(hwWin(c, d, r).dd)}</b>까지</p>`;
 
 /* =====================================================================
    수업 자료 파일 (PDF·한글·사진 …)
@@ -1274,7 +1268,7 @@ function openClass(cid, d) {
         <button type="button" class="add" id="f-hw-add">${IC.plus}숙제 추가</button>
         <div class="due" id="f-due-box">
           <div id="f-due-txt">${dueHtml(c, d, r)}</div>
-          <div class="ctl"><label>마감일 바꾸기 <input type="date" id="f-due" value="${esc(r.due)}"></label><button type="button" class="mini" id="f-due-x" ${r.due ? '' : 'hidden'}>자동으로</button></div>
+          <div class="ctl"><label>마감일 바꾸기 <input type="date" id="f-due" value="${esc(hwWin(c, d, r).dd)}"></label><button type="button" class="mini" id="f-due-x" ${r.due ? '' : 'hidden'}>자동으로</button></div>
         </div>
         <p class="note">예상 시간을 비워 두면 1시간으로 계산해요. 0.5 = 30분.</p>
       </div>
@@ -1329,7 +1323,7 @@ function openClass(cid, d) {
     for (const f of r.files) if (!before.has(f.id)) held.add(f.id);
   });
   $('#f-memo', el).addEventListener('input', e => { r.memo = e.target.value; });
-  const dueRefresh = () => { $('#f-due-txt', el).innerHTML = dueHtml(c, d, r); $('#f-due-x', el).hidden = !r.due; $('#f-due', el).value = r.due; };
+  const dueRefresh = () => { $('#f-due-txt', el).innerHTML = dueHtml(c, d, r); $('#f-due-x', el).hidden = !r.due; $('#f-due', el).value = hwWin(c, d, r).dd; };
   $('#f-due', el).addEventListener('change', e => { r.due = e.target.value || ''; dueRefresh(); });
   $('#f-due-x', el).addEventListener('click', () => { r.due = ''; dueRefresh(); });
 

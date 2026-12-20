@@ -294,6 +294,7 @@ textarea.fld { height: auto; min-height: 96px; padding: 10px 12px; resize: verti
 .due p { line-height: 1.45; }
 .due .ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .due .ctl label { font-size: 13px; font-weight: 700; color: var(--mut); display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#f-due { min-width: 150px; }   /* 아이폰: 날짜 칸이 너무 좁아지지 않게 */
 input[type=date], input[type=time] { height: 40px; padding: 0 8px; border-radius: 10px; border: 1.5px solid var(--line); background: var(--sf); font-size: 16px; color: var(--ink); min-width: 0; max-width: 100%; }
 .lk { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line2); }
 .lk .n { flex: 1 1 100%; }
