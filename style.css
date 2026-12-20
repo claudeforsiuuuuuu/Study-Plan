@@ -160,6 +160,17 @@ main { padding-bottom: calc(var(--nav) + env(safe-area-inset-bottom) + 16px); pa
   .ev.n2 .tc { font-size: .9em; }
   .ev.n2 .tt { font-size: .76em; letter-spacing: -.05em; line-height: 1.1; }
 }
+/* 글자가 칸을 넘칠 때 차례로 줄임 (main.js fitEvs) */
+.ev .tc i { font-style: normal; }
+.ev.fit1 b, .ev.fit1 .tc, .ev.fit1 .tt { line-height: 1.02; }
+.ev.fit1 .tc, .ev.fit1 .tt { margin-top: 0; }
+@media (max-width: 600px) { .ev.n2.fit1 { padding-top: 13px; } }
+.ev.fit2 .tc i { display: none; }
+.ev.fit3 .tc { font-size: .8em; }
+.ev.fit3 .tt { font-size: .68em; }
+.ev.fit4 .tc { display: none; }
+.ev.fitw1 .tt { font-size: .66em; letter-spacing: -.07em; }
+.ev.fitw2 .tt { font-size: .58em; letter-spacing: -.08em; }
 .nowline { position: absolute; left: -1px; right: 0; height: 2px; background: var(--acc); z-index: 3; pointer-events: none; }
 .nowline::before { content: ""; position: absolute; left: -3px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--acc); }
 .nowline b { position: absolute; left: 50%; bottom: 3px; transform: translateX(-50%); padding: 0 4px; border-radius: 6px; background: var(--acc); color: #fff; font-size: 10px; line-height: 14px; font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; }

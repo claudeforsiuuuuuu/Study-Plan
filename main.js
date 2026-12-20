@@ -6,7 +6,7 @@
    데이터는 이 기기(브라우저)의 localStorage 에 저장됩니다.
    ===================================================================== */
 
-const APP_VER = '1.6.2';
+const APP_VER = '1.6.3';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
@@ -697,11 +697,31 @@ function evHtml(e, d) {
   const n2 = e.n > 1 ? ' n2' : '';        // 같은 시간에 겹치는 칸
   if (e.c) {
     const c = e.c, rk = c.id + '@' + d, r = S.rec[rk], at = r && r.at, done = classDone(rk);
-    const sub = who(c);
-    return `<button type="button" class="ev ${at || ''}${n2}${done ? ' done' : ''}" style="--c:${colorOf(c.subj)};${pos}" data-c="${c.id}" data-d="${d}" aria-label="${esc(`${c.name} ${who(c)} ${c.s}-${c.e}${at ? ' ' + ATT[at][0] : ''}${done ? ' 숙제 완료' : ''}`)}">${at ? `<span class="bd ${at}">${ATT[at][1]}</span>` : ''}<span class="in"><b>${esc(c.name)}</b><span class="tc">${esc(sub)}</span>${ttHtml(c.s, c.e)}</span></button>`;
+    const sub = who(c), tx = /^(.+)T$/.exec(sub);   // 끝의 T는 칸이 좁으면 숨길 수 있게 따로
+    return `<button type="button" class="ev ${at || ''}${n2}${done ? ' done' : ''}" style="--c:${colorOf(c.subj)};${pos}" data-c="${c.id}" data-d="${d}" aria-label="${esc(`${c.name} ${who(c)} ${c.s}-${c.e}${at ? ' ' + ATT[at][0] : ''}${done ? ' 숙제 완료' : ''}`)}">${at ? `<span class="bd ${at}">${ATT[at][1]}</span>` : ''}<span class="in"><b>${esc(c.name)}</b><span class="tc">${tx ? `${esc(tx[1])}<i>T</i>` : esc(sub)}</span>${ttHtml(c.s, c.e)}</span></button>`;
   }
   const x = e.x, st = slotSt(x.id, d);
   return `<button type="button" class="ev slot ${st}${n2}" style="${pos}" data-s="${x.id}" data-d="${d}" aria-label="${esc(`${x.name} ${x.s}-${x.e} ${st === 'no' ? '공부 불가능' : '공부 가능'}`)}">${st ? `<span class="bd ${st}">${st === 'no' ? IC.x : IC.check}</span>` : ''}<span class="in"><b>${x.sh}</b>${ttHtml(x.s, x.e)}</span></button>`;
+}
+/* 칸에 글자가 다 안 들어가면(겹쳐서 좁은 칸, 짧은 수업) 차례로 줄임
+   옆으로 넘치면: 시간 글자 크기 / 아래로 넘치면: 줄 간격 → T → 글자 크기 → 선생님 */
+const FIT_W = ['fitw1', 'fitw2'], FIT_H = ['fit1', 'fit2', 'fit3', 'fit4'];
+function fitEvs() {
+  for (const ev of $$('#cal .ev')) {
+    for (const k of [...FIT_W, ...FIT_H]) ev.classList.toggle(k, false);
+    if (!ev.clientHeight) continue;
+    const tt = $('.tt', ev);
+    const wide = () => !!tt && [...tt.children].some(x => x.getBoundingClientRect().width > tt.getBoundingClientRect().width + 0.5);
+    for (const k of FIT_W) { if (!wide()) break; ev.classList.add(k); }
+    for (const k of FIT_H) { if (ev.scrollHeight <= ev.clientHeight + 1) break; ev.classList.add(k); }
+  }
+}
+if (self.ResizeObserver) {       // 화면을 돌리거나 탭을 바꿔서 칸 크기가 바뀌면 다시 맞춤
+  let fr = 0, lw = 0;
+  new ResizeObserver(es => {
+    const w = Math.round(es[0].contentRect.width); if (w === lw) return; lw = w;
+    cancelAnimationFrame(fr); fr = requestAnimationFrame(fitEvs);
+  }).observe($('#cal'));
 }
 function renderCal() {
   const T = today();
@@ -728,6 +748,7 @@ function renderCal() {
     return `<div class="dcol ${d === T ? 'td' : ''}" data-d="${d}">${layoutDay(d).map(e => evHtml(e, d)).join('')}${nowLine}</div>`;
   }).join('');
   $('#cal').innerHTML = h + '<div class="cb">' + tc + cols + '</div>';
+  fitEvs();
 }
 function goWeek(n) {
   const nw = add(wk, n * 7);
