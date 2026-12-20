@@ -6,7 +6,7 @@
    데이터는 이 기기(브라우저)의 localStorage 에 저장됩니다.
    ===================================================================== */
 
-const APP_VER = '1.6.5';
+const APP_VER = '1.6.6';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
@@ -201,23 +201,27 @@ function cut(iv, s, e) {         // 구간 목록에서 [s,e) 빼기
 }
 /* 그날 공부할 수 있는 시간 구간
    - 방학 전 월~목: 8교시·야자 중 '불가능'이 아닌 것
-   - 방학 전 자습 없는 평일(금요일): 학교 끝난 뒤(8교시 시작 시각)부터 설정한 공부 시간대 끝까지 - 저녁 시간
+   - 방학 전 자습 없는 평일(금요일): 저녁 6시부터 설정한 공부 시간대 끝까지 (생명특강 같은 수업이 있으면 끝난 뒤부터)
    - 그 외(주말·방학·빨간날): 설정한 공부 시간대 - 식사 시간
    - 공통: 실제로 가는 학원 수업 시간(+오가는 시간)은 뺌 */
+const FRI_START = 18 * 60;      // 방학 전 금요일 공부 시작: 저녁 6시
 function freeIv(d) {
   const st = S.set, tr = Math.max(0, +st.travel || 0);
-  let iv;
+  let iv, gap = tr;
   if (isSchool(d)) iv = SLOTS.filter(x => slotSt(x.id, d) !== 'no').map(x => [tm(x.s), tm(x.e), x.sh]);
+  else if (isPreOff(d)) {
+    let b = tm(st.end); if (b <= FRI_START) b = 1440;
+    iv = [[FRI_START, b, '']]; gap = 0;
+  }
   else {
-    let a = tm(st.start), b = tm(st.end); if (b <= a) b = 1440;
-    if (isPreOff(d)) a = Math.max(a, SLOTS.length ? Math.min(...SLOTS.map(x => tm(x.s))) : 1000);
+    const a = tm(st.start); let b = tm(st.end); if (b <= a) b = 1440;
     iv = [[a, b, '']];
     for (const [p, q] of [[st.l1, st.l2], [st.d1, st.d2]]) if (p && q && tm(q) > tm(p)) iv = cut(iv, tm(p), tm(q));
   }
   for (const c of classesOn(d)) {
     const r = recOf(c.id, d);
     if (r && (r.at === 'video' || r.at === 'absent')) continue;
-    iv = cut(iv, tm(c.s) - tr, tm(c.e) + tr);
+    iv = cut(iv, tm(c.s) - gap, tm(c.e) + gap);
   }
   return iv.filter(([a, b]) => b - a >= 10).sort((x, y) => x[0] - y[0]);
 }
@@ -1704,7 +1708,7 @@ function openSettings(focus) {
       <div class="card" id="s-tt"></div>
       <div class="card">
         <h3>공부 시간 계산</h3>
-        <p class="note">주말·방학·빨간날에 공부할 수 있는 시간대예요. 방학 전 월~목은 8교시·야자 시간만 계산하고, 방학 전 금요일은 학교 끝난 뒤(8교시 시작 시각)부터 계산해요.</p>
+        <p class="note">주말·방학·빨간날에 공부할 수 있는 시간대예요. 방학 전 월~목은 8교시·야자 시간만 계산하고, 방학 전 금요일은 저녁 6시부터(생명특강이 있으면 끝난 뒤부터) 계산해요.</p>
         <div class="setrow"><span>공부 시간대</span><input type="time" id="s-start" value="${esc(S.set.start)}"><span class="tilde">~</span><input type="time" id="s-end" value="${esc(S.set.end)}"></div>
         <div class="setrow"><span>점심 (제외)</span><input type="time" id="s-l1" value="${esc(S.set.l1)}"><span class="tilde">~</span><input type="time" id="s-l2" value="${esc(S.set.l2)}"></div>
         <div class="setrow"><span>저녁 (제외)</span><input type="time" id="s-d1" value="${esc(S.set.d1)}"><span class="tilde">~</span><input type="time" id="s-d2" value="${esc(S.set.d2)}"></div>
