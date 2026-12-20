@@ -222,6 +222,7 @@ main { padding-bottom: calc(var(--nav) + env(safe-area-inset-bottom) + 16px); pa
 .it.miss .l3::after { content: " · 못 함"; color: var(--no); font-weight: 700; }
 .empty { color: var(--mut); font-size: 14px; padding: 10px 0 8px; }
 .wnav { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.nxh { font-size: 15px; color: var(--mut); margin: 18px 2px 0; }
 .wnav b { flex: 1; text-align: center; font-size: 16px; }
 .blank { text-align: center; padding: 36px 12px; color: var(--mut); }
 .blank h3 { color: var(--ink); font-size: 18px; margin-bottom: 6px; }

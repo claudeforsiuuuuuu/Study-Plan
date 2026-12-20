@@ -6,7 +6,7 @@
    데이터는 이 기기(브라우저)의 localStorage 에 저장됩니다.
    ===================================================================== */
 
-const APP_VER = '1.6.3';
+const APP_VER = '1.6.4';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
@@ -1369,6 +1369,15 @@ function openClass(cid, d) {
    3. 공부 계획
    ===================================================================== */
 let pv = 'today', pw = null;
+// 오늘 이후 처음으로 공부가 잡힌 날
+const nextPlanDay = T => S.plan.filter(s => s.d > T && info(s)).map(s => s.d).sort()[0];
+// 이번 주 남은 날에 계획이 없고 다음 주에 있으면 다음 주부터 보여줘요 (예: 일요일 밤)
+function planWeek(T) {
+  const m = monday(T), nm = add(m, 7), e = add(nm, 7);
+  const left = S.plan.some(s => s.d >= T && s.d < nm && info(s));
+  const nxt = S.plan.some(s => s.d >= nm && s.d < e && info(s));
+  return !left && nxt ? nm : m;
+}
 function itemHtml(s, i, past) {
   const miss = past && !s.ok;
   return `<li class="it ${s.ok ? 'ok' : ''} ${miss ? 'miss' : ''}" data-id="${s.id}">
@@ -1407,9 +1416,12 @@ function renderPlan() {
       <div class="btns"><button type="button" class="btn pri" data-go="cal">캘린더로 가기</button><button type="button" class="btn" data-go="per">개인 공부 추가</button></div></div>${pv === 'today' ? dayHtml(T, true) : ''}`;
     return;
   }
-  if (pv === 'today') body.innerHTML = dayHtml(T, true);
+  if (pv === 'today') {
+    const nx = !S.plan.some(s => s.d === T && info(s)) && nextPlanDay(T);
+    body.innerHTML = dayHtml(T, true) + (nx ? `<h3 class="nxh">다음 공부</h3>${dayHtml(nx, true)}` : '');
+  }
   else {
-    pw ||= monday(T);
+    pw ||= planWeek(T);
     const e = add(pw, 6);
     body.innerHTML = `<div class="wnav"><button type="button" class="ib" id="pw-prev" aria-label="이전 주">${IC.prev}</button><b>${md(pw)} – ${md(e)}</b><button type="button" class="ib" id="pw-next" aria-label="다음 주">${IC.next}</button>${pw !== monday(T) ? '<button type="button" class="chip" id="pw-now">이번 주</button>' : ''}</div>`
       + [...Array(7)].map((_, i) => dayHtml(add(pw, i), false)).join('');
@@ -1442,7 +1454,7 @@ $('#plan-body').addEventListener('click', e => {
 });
 $('#plan-body').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('tx')) { e.preventDefault(); openFromItem(e); } });
 $('#pv-today').addEventListener('click', () => { pv = 'today'; renderPlan(); scrollTo(0, 0); });
-$('#pv-week').addEventListener('click', () => { pv = 'week'; pw = monday(today()); renderPlan(); scrollTo(0, 0); });
+$('#pv-week').addEventListener('click', () => { pv = 'week'; pw = planWeek(today()); renderPlan(); scrollTo(0, 0); });
 $('#pl-missed').addEventListener('click', openMissed);
 
 /* ----- 못 한 일 ----- */
