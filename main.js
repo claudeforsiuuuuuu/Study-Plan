@@ -6,7 +6,7 @@
    데이터는 이 기기(브라우저)의 localStorage 에 저장됩니다.
    ===================================================================== */
 
-const APP_VER = '1.6.6';
+const APP_VER = '1.6.7';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
@@ -287,7 +287,7 @@ function tasks() {
 }
 
 /* 체크한 항목과 지난 날짜의 항목은 그대로 두고, 오늘(지금 시각) 이후의 나머지만 다시 배치.
-   양은 날마다 공부할 수 있는 시간에 비례해서(상대적으로) 나눔: 시간이 많은 날에 더 많이 */
+   한 숙제는 고른 날들에 똑같이 나누고, 어느 날에 넣을지는 그날 공부할 수 있는 시간에 비례(상대적으로): 시간이 많은 날에 더 많이 */
 function replan() {
   const T = today(), N = nowM();
   const ts = tasks();
@@ -321,9 +321,10 @@ function replan() {
     const pool = win.length ? win : ok.length ? ok : days;
     const e = {};
     for (const d of pool) e[d] = W[d] >= 15 ? W[d] : 60;
-    const n = Math.max(1, Math.min(t.days - mine.length, pool.length));
+    // 며칠에 나눌지 (하루 10분은 넘게)
+    const n = Math.max(1, Math.min(t.days - mine.length, pool.length, Math.floor(remain / 10)));
 
-    // 며칠에 나눌지: 공부할 시간에 비해 덜 바쁜 날 우선, 비슷하면 빠른 날
+    // 어느 날에 넣을지: 공부할 수 있는 시간에 비해 덜 바쁜 날 우선, 비슷하면 빠른 날
     const share = remain / n, pick = [];
     for (let i = 0; i < n; i++) {
       let best = null, bs = Infinity;
@@ -335,17 +336,11 @@ function replan() {
       if (!best) break;
       pick.push(best);
     }
-    // 고른 날마다 그날 공부할 수 있는 시간에 비례해서 나눔 (5분 단위)
-    const tot = sum(pick, d => e[d]), raw = {}, amt = {};
-    let left = remain;
-    for (const d of pick) { raw[d] = remain * e[d] / tot; amt[d] = Math.floor(raw[d] / 5) * 5; left -= amt[d]; }
-    const ord = [...pick].sort((x, y) => (raw[y] - amt[y]) - (raw[x] - amt[x]));
-    for (let i = 0; left > 0.001; i = (i + 1) % ord.length) { const x = Math.min(5, left); amt[ord[i]] += x; left -= x; }
-    // 10분도 안 되는 조각은 가장 많은 날에 합치기
-    const big = () => pick.reduce((x, y) => (amt[y] > amt[x] ? y : x), pick[0]);
-    for (const d of pick) if (amt[d] > 0 && amt[d] < 10 && pick.filter(x => amt[x] > 0).length > 1) { const b = big(); if (b !== d) { amt[b] += amt[d]; amt[d] = 0; } }
-
+    // 고른 날마다 똑같이 나눔 (5분 단위, 남는 몇 분은 앞쪽 날부터): 10시간을 5일 → 하루 2시간씩
     pick.sort();
+    const amt = {}, base = Math.floor(remain / pick.length / 5) * 5;
+    let left = remain - base * pick.length;
+    for (const d of pick) { const x = Math.min(5, left); amt[d] = base + x; left -= x; }
     for (const d of pick) {
       const m = Math.round(amt[d]); if (m < 1) continue;
       used[d] = (used[d] || 0) + m;
