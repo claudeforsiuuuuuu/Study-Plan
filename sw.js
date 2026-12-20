@@ -1,6 +1,7 @@
 /* 오프라인에서도 열리도록 앱 파일을 저장해 둠. 인터넷이 되면 항상 최신 파일을 먼저 받음 */
 const CACHE = 'study-planner-v1';
 const FILES = ['./', './index.html', './style.css', './main.js', './manifest.webmanifest',
+  './vendor/pdfjs/pdf.min.mjs', './vendor/pdfjs/pdf.worker.min.mjs',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

@@ -6,7 +6,7 @@
    데이터는 이 기기(브라우저)의 localStorage 에 저장됩니다.
    ===================================================================== */
 
-const APP_VER = '1.5.0';
+const APP_VER = '1.6.0';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
@@ -534,11 +534,11 @@ async function idToken() {
   return acct.id;
 }
 const docUrl = () => `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FB.projectId)}/databases/(default)/documents/planners/${encodeURIComponent(acct.uid)}`;
-async function fsReq(method, qs = '', body) {
+async function fsReq(method, qs = '', body, path = '') {
   for (let i = 0; i < 2; i++) {
     const h = { Authorization: 'Bearer ' + await idToken() };
     if (body) h['Content-Type'] = 'application/json';
-    const r = await fetch(docUrl() + qs, { method, headers: h, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
+    const r = await fetch(docUrl() + path + qs, { method, headers: h, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
     if (r.status === 401 && i === 0) { acct.exp = 0; continue; }
     return { st: r.status, j: await r.json().catch(() => ({})) };
   }
@@ -641,6 +641,7 @@ function sync() {
         if (ut) { acct.ut = ut; break; }
       }
       acct.last = Date.now(); acct.err = '';
+      fileSoon();
     } catch (e) {
       if (!acct) return false;
       acct.err = errText(e);
@@ -648,7 +649,7 @@ function sync() {
     } finally {
       if (acct) { delete acct.busy; saveAcct(); }
       syncing = null;
-      if (changed) { renderAll(); for (const o of stack) if (o.refresh) o.refresh(); }
+      if (changed) { renderAll(); for (const o of stack) if (o.refresh) o.refresh(); fileGC(); }
       syncUI();
       if (syncAgain) { syncAgain = false; syncSoon(300); }
     }
@@ -869,14 +870,378 @@ function dueHtml(c, d, r) {
   return `<p>마감 <b>${kd(w.dd)}</b>까지 · ${why}</p>${pre}`;
 }
 
+/* =====================================================================
+   수업 자료 파일 (PDF·한글·사진 …)
+   - 파일 내용은 이 기기 안(IndexedDB)에 저장하고, 수업 기록에는 이름·크기만 적음
+   - 로그인하면 계정(Firestore)에 조각으로 나눠 올림. 다른 기기는 받아 와서 기기 안에 저장
+   ===================================================================== */
+const FMAX = 25 * 1024 * 1024;           // 파일 하나 최대 크기
+const FCH = 700 * 1024;                  // 계정에 올리는 조각 크기 (Firestore 문서 하나는 1MB까지)
+const FQ = 'study-planner-fq';           // 계정에서 지울 파일 목록
+const draftFiles = new Set();            // 열려 있는 수업 기록 화면의 파일 (정리할 때 지우지 않음)
+const fNow = {};                         // 지금 올리거나 받는 중: id → 'up' | 'down'
+const fWait = {};                        // 다른 기기에서 아직 다 올리지 않은 파일: id → 다시 볼 시각
+const fDown = {};                        // 받는 중인 파일: id → Promise
+let fileRedraw = null, fNoRule = false;
+const fileUI = () => { if (fileRedraw) fileRedraw(); };
+
+let fdbP = null;
+function fdb() {
+  if (!fdbP) {
+    fdbP = new Promise((res, rej) => {
+      if (!self.indexedDB) { rej(new Error('저장소 없음')); return; }
+      const q = indexedDB.open('study-planner-files', 1);
+      q.onupgradeneeded = () => { q.result.createObjectStore('meta', { keyPath: 'id' }); q.result.createObjectStore('data'); };
+      q.onsuccess = () => { q.result.onversionchange = () => { q.result.close(); fdbP = null; }; res(q.result); };
+      q.onerror = () => rej(q.error);
+    });
+    fdbP.catch(() => { fdbP = null; });
+  }
+  return fdbP;
+}
+async function ftx(stores, mode, fn, again = true) {
+  const db = await fdb();
+  let t;
+  try { t = db.transaction(stores, mode); }
+  catch (e) { fdbP = null; if (again) return ftx(stores, mode, fn, false); throw e; }   // 앱이 오래 쉬다가 저장소 연결이 끊겼을 때
+  return new Promise((res, rej) => {
+    const out = {};
+    fn(t, out);
+    t.oncomplete = () => res(out.v);
+    t.onerror = t.onabort = () => rej(t.error || new Error('저장 실패'));
+  });
+}
+const fGet = (st, id) => ftx([st], 'readonly', (t, o) => { const r = t.objectStore(st).get(id); r.onsuccess = () => { o.v = r.result; }; });
+const fAll = () => ftx(['meta'], 'readonly', (t, o) => { const r = t.objectStore('meta').getAll(); r.onsuccess = () => { o.v = r.result || []; }; }).catch(() => []);
+const fPut = (m, buf) => ftx(buf ? ['meta', 'data'] : ['meta'], 'readwrite', t => { t.objectStore('meta').put(m); if (buf) t.objectStore('data').put(buf, m.id); });
+const fDel = id => ftx(['meta', 'data'], 'readwrite', t => { t.objectStore('meta').delete(id); t.objectStore('data').delete(id); });
+
+const EXT_T = {
+  pdf: 'application/pdf', hwp: 'application/x-hwp', hwpx: 'application/hwp+zip', txt: 'text/plain', zip: 'application/zip',
+  doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic', heif: 'image/heif',
+};
+const extOf = n => ((String(n || '').match(/\.([a-z0-9]+)$/i) || [])[1] || '').toLowerCase();
+const typeOf = f => f.t || EXT_T[extOf(f.n)] || 'application/octet-stream';
+function kindOf(f) {
+  const e = extOf(f.n), t = String(f.t || '');
+  if (e === 'pdf' || t === 'application/pdf') return 'pdf';
+  if (/^(jpe?g|png|gif|webp|heic|heif|bmp|avif)$/.test(e) || t.startsWith('image/')) return 'img';
+  if (e === 'hwp' || e === 'hwpx') return 'hwp';
+  return 'doc';
+}
+const badgeOf = f => ({ pdf: 'PDF', img: '사진', hwp: '한글' }[kindOf(f)] || extOf(f.n).toUpperCase().slice(0, 4) || '파일');
+const fsize = z => (z < 1024 ? `${z}B` : z < 1048576 ? `${Math.max(1, Math.round(z / 1024))}KB` : `${(z / 1048576).toFixed(z < 10485760 ? 1 : 0)}MB`);
+const chunks = z => Math.max(1, Math.ceil(z / FCH));
+function fileRefs() {                    // 수업 기록에 들어 있는 파일: id → 정보
+  const m = new Map();
+  for (const k in S.rec) for (const f of (S.rec[k] && S.rec[k].files) || []) if (f && f.id) m.set(f.id, f);
+  return m;
+}
+const readQ = () => { try { const q = JSON.parse(localStorage.getItem(FQ) || '[]'); return Array.isArray(q) ? q : []; } catch (e) { return []; } };
+const writeQ = q => { try { if (q.length) localStorage.setItem(FQ, JSON.stringify(q)); else localStorage.removeItem(FQ); } catch (e) { /* 무시 */ } };
+/* 기록에서 뺀 파일: 이 기기에서 지우고, 계정에 올라가 있으면 계정에서도 지움 */
+async function dropFiles(list) {
+  if (!list.length) return;
+  const q = readQ();
+  for (const f of list) {
+    const m = await fGet('meta', f.id).catch(() => null);
+    const u = (m && m.up) || (syncOn() ? acct.uid : '');
+    if (u && !q.some(x => x.id === f.id)) q.push({ id: f.id, c: f.c || 1, u });
+    await fDel(f.id).catch(() => {});
+  }
+  writeQ(q);
+  fileSoon();
+}
+/* 어느 기록에도 없는 파일은 이 기기에서 지움 (다른 기기에서 지운 파일, 저장하지 않고 나간 파일) */
+async function fileGC() {
+  try {
+    const refs = fileRefs();
+    for (const m of await fAll()) if (!refs.has(m.id) && !draftFiles.has(m.id) && !fDown[m.id]) await fDel(m.id);
+  } catch (e) { /* 무시 */ }
+}
+
+/* 계정과 주고받기: 조각 하나 = 문서 하나 (planners/{uid}/files/{파일id}.{번호}) */
+const fPath = (id, i) => `/files/${encodeURIComponent(id + '.' + i)}`;
+const toB64 = ab => (ab.byteLength ? new Promise((res, rej) => {
+  const r = new FileReader();
+  r.onload = () => { const x = String(r.result); res(x.slice(x.indexOf(',') + 1)); };
+  r.onerror = () => rej(r.error);
+  r.readAsDataURL(new Blob([ab]));
+}) : Promise.resolve(''));
+function fromB64(b) { const s = atob(b), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+async function upFile(m, u) {
+  const buf = await fGet('data', m.id); if (!buf) return;
+  const c = chunks(buf.byteLength);
+  for (let i = 0; i < c; i++) {
+    const { st, j } = await fsReq('PATCH', '', { fields: { b: { bytesValue: await toB64(buf.slice(i * FCH, (i + 1) * FCH)) } } }, fPath(m.id, i));
+    if (st !== 200) throw fsErr(st, j);
+  }
+  const cur = await fGet('meta', m.id);
+  if (cur) { cur.up = u; await fPut(cur); }
+}
+async function downFile(f, onP) {
+  const c = Math.max(1, +f.c || 1), parts = [];
+  for (let i = 0; i < c; i++) {
+    const { st, j } = await fsReq('GET', '', null, fPath(f.id, i));
+    if (st === 404) { const e = new Error('아직 올라가지 않음'); e.code = 'NOT_YET'; throw e; }
+    if (st !== 200) throw fsErr(st, j);
+    parts.push(fromB64((j.fields && j.fields.b && j.fields.b.bytesValue) || ''));
+    if (onP) onP((i + 1) / c);
+  }
+  const out = new Uint8Array(parts.reduce((a, p) => a + p.length, 0));
+  let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
+  if (f.z && out.length !== f.z) { const e = new Error('아직 다 올라가지 않음'); e.code = 'NOT_YET'; throw e; }
+  if (fileRefs().has(f.id) || draftFiles.has(f.id)) await fPut({ id: f.id, n: f.n, t: f.t || '', z: out.length, c, up: acct ? acct.uid : '', at: f.at || '' }, out.buffer);
+  return out.buffer;
+}
+function fetchFile(f, onP) {
+  if (!fDown[f.id]) fDown[f.id] = downFile(f, onP).finally(() => { delete fDown[f.id]; });
+  return fDown[f.id];
+}
+async function rmFile(x) {
+  for (let i = 0; i < Math.max(1, +x.c || 1); i++) {
+    const { st, j } = await fsReq('DELETE', '', null, fPath(x.id, i));
+    if (st !== 200 && st !== 404) throw fsErr(st, j);
+  }
+}
+let fRun = null, fAgain = false, fT = 0;
+function fileSoon(ms = 600) { if (!syncOn()) return; clearTimeout(fT); fT = setTimeout(() => fileSync(), ms); }
+function fileSync() {
+  if (!syncOn()) return Promise.resolve();
+  if (fRun) { fAgain = true; return fRun; }
+  fRun = (async () => {
+    const me = acct.uid, live = () => syncOn() && acct.uid === me;
+    try {
+      for (const x of readQ()) {                       // 1. 지운 파일을 계정에서도 지움
+        if (!live()) return;
+        if (x.u !== me) continue;
+        await rmFile(x);
+        writeQ(readQ().filter(y => y.id !== x.id));
+      }
+      const refs = fileRefs();
+      for (const m of await fAll()) {                  // 2. 이 기기에만 있는 파일을 올림
+        if (!live()) return;
+        if (!refs.has(m.id) || m.up === me) continue;
+        fNow[m.id] = 'up'; fileUI();
+        await upFile(m, me);
+        delete fNow[m.id]; fileUI();
+      }
+      const have = new Set((await fAll()).map(m => m.id));
+      for (const [id, f] of fileRefs()) {              // 3. 다른 기기에서 넣은 파일을 미리 받아 둠 (인터넷 없을 때도 열리게)
+        if (!live()) return;
+        if (have.has(id) || (fWait[id] || 0) > Date.now()) continue;
+        fNow[id] = 'down'; fileUI();
+        try { await fetchFile(f); } catch (e) { if (e.code !== 'NOT_YET') throw e; fWait[id] = Date.now() + 60000; }
+        delete fNow[id]; fileUI();
+      }
+      fNoRule = false;
+    } catch (e) {
+      if (e.fs === 403) fNoRule = true;              // 보안 규칙에 파일 자리가 없음
+    } finally {
+      for (const k in fNow) delete fNow[k];
+      fRun = null; fileUI();
+      if (fAgain) { fAgain = false; fileSoon(); }
+    }
+  })();
+  return fRun;
+}
+async function loadFile(f, onP) {
+  const buf = await fGet('data', f.id).catch(() => null);
+  if (buf) return buf;
+  if (!syncOn()) { const e = new Error('이 기기에 없음'); e.code = 'NO_LOCAL'; throw e; }
+  return fetchFile(f, onP);
+}
+
+/* 파일 보기: PDF는 앱 안에서 보고, 한글 파일 등은 다른 앱(한컴오피스 뷰어 등)으로 보냄 */
+const PDFJS = 'vendor/pdfjs/';
+let pdfLib = null;
+function pdfjs() {
+  if (!pdfLib) {
+    const base = new URL(PDFJS, document.baseURI).href;
+    pdfLib = import(base + 'pdf.min.mjs').then(m => { m.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.mjs'; return m; });
+    pdfLib.catch(() => { pdfLib = null; });
+  }
+  return pdfLib;
+}
+async function showPdf(box, buf, page) {
+  const lib = await pdfjs(), base = new URL(PDFJS, document.baseURI).href;
+  const task = lib.getDocument({ data: new Uint8Array(buf.slice(0)), cMapUrl: base + 'cmaps/', cMapPacked: true, standardFontDataUrl: base + 'standard_fonts/', wasmUrl: base + 'wasm/', iccUrl: base + 'iccs/', isEvalSupported: false });
+  const doc = await task.promise;
+  const n = doc.numPages, v0 = (await doc.getPage(1)).getViewport({ scale: 1 });
+  const sc = $('.pbody', page);
+  box.innerHTML = `<div class="pdfv" style="--z:1">${Array.from({ length: n }, (_, i) => `<div class="pp" data-p="${i + 1}" style="aspect-ratio:${v0.width} / ${v0.height}"></div>`).join('')}</div>`;
+  const bar = document.createElement('div');
+  bar.className = 'zbar';
+  bar.innerHTML = `<button type="button" data-z="-1" aria-label="작게 보기">−</button><span id="pg-no">1 / ${n}</span><button type="button" data-z="1" aria-label="크게 보기">+</button>`;
+  page.appendChild(bar);
+  const Z = [1, 1.5, 2, 3], done = new Map(), vis = new Set();
+  let z = 1, alive = true;
+  async function draw(div) {
+    const no = +div.dataset.p, w = div.clientWidth, cur = done.get(no);
+    if (!w || (cur && cur.z === z && Math.abs(cur.w - w) < 2)) return;
+    const p = await doc.getPage(no); if (!alive) return;
+    const v1 = p.getViewport({ scale: 1 });
+    div.style.aspectRatio = `${v1.width} / ${v1.height}`;
+    let k = w * Math.min(devicePixelRatio || 1, 3) / v1.width;
+    const px = 12e6; if (v1.width * v1.height * k * k > px) k = Math.sqrt(px / (v1.width * v1.height));   // 아이폰 그림판 크기 제한
+    const v = p.getViewport({ scale: k }), cv = document.createElement('canvas');
+    cv.width = Math.floor(v.width); cv.height = Math.floor(v.height);
+    if (cur && cur.task) cur.task.cancel();
+    const me = { z, w, cv, task: null };
+    done.set(no, me);
+    me.task = p.render({ canvas: cv, viewport: v });
+    try { await me.task.promise; } catch (e) { return; }
+    if (alive && done.get(no) === me) div.replaceChildren(cv);
+  }
+  function drop(div) {
+    const no = +div.dataset.p, cur = done.get(no); if (!cur) return;
+    if (cur.task) cur.task.cancel();
+    cur.cv.width = cur.cv.height = 0; div.replaceChildren(); done.delete(no);
+  }
+  const near = new IntersectionObserver(es => { for (const e of es) { if (e.isIntersecting) { vis.add(e.target); draw(e.target); } else vis.delete(e.target); } }, { root: sc, rootMargin: '900px 0px' });
+  const far = new IntersectionObserver(es => { for (const e of es) if (!e.isIntersecting) drop(e.target); }, { root: sc, rootMargin: '4000px 0px' });
+  const pages = $$('.pp', box);
+  pages.forEach(d => { near.observe(d); far.observe(d); });
+  let raf = 0;
+  const onScroll = () => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      const top = sc.getBoundingClientRect().top + 60;
+      let k = 1; for (const d of pages) { if (d.getBoundingClientRect().bottom > top) { k = +d.dataset.p; break; } }
+      const t = $('#pg-no', bar); if (t) t.textContent = `${k} / ${n}`;
+    });
+  };
+  sc.addEventListener('scroll', onScroll, { passive: true });
+  const redo = () => { for (const d of vis) draw(d); };
+  addEventListener('resize', redo);
+  bar.addEventListener('click', e => {
+    const b = e.target.closest('[data-z]'); if (!b) return;
+    const i = Z.indexOf(z) + +b.dataset.z; if (i < 0 || i >= Z.length) return;
+    const fx = (sc.scrollLeft + sc.clientWidth / 2) / sc.scrollWidth, fy = (sc.scrollTop + sc.clientHeight / 2) / sc.scrollHeight;
+    z = Z[i]; $('.pdfv', box).style.setProperty('--z', z);
+    sc.scrollLeft = fx * sc.scrollWidth - sc.clientWidth / 2; sc.scrollTop = fy * sc.scrollHeight - sc.clientHeight / 2;
+    redo();
+  });
+  return () => {
+    alive = false; near.disconnect(); far.disconnect(); removeEventListener('resize', redo);
+    for (const [, c] of done) { if (c.task) c.task.cancel(); c.cv.width = c.cv.height = 0; }
+    task.destroy();
+  };
+}
+function openFile(f) {
+  let url = '', stop = null, file = null;
+  const o = openPage(`
+    <header class="pbar"><button type="button" class="back">${IC.back}<span>뒤로</span></button><h2>${esc(f.n)}</h2><button type="button" class="act" id="fv-out" disabled>공유</button></header>
+    <div class="pbody fv"><div id="fv-box"><p class="fv-msg">파일을 여는 중…</p></div></div>`,
+  { onClose: () => { if (stop) stop(); if (url) setTimeout(() => URL.revokeObjectURL(url), 1000); } });
+  const el = o.el, box = $('#fv-box', el);
+  const msg = t => { box.innerHTML = `<p class="fv-msg">${esc(t)}</p>`; };
+  const out = async () => {                    // 다른 앱에서 열기 · 파일에 저장 (공유 창)
+    if (!file) return;
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return; }
+    } catch (e) { if (e && e.name === 'AbortError') return; }
+    const a = document.createElement('a'); a.href = url; a.download = f.n; document.body.appendChild(a); a.click(); a.remove();
+  };
+  $('#fv-out', el).addEventListener('click', out);
+  (async () => {
+    let buf;
+    try { buf = await loadFile(f, p => msg(`계정에서 받아 오는 중… ${Math.round(p * 100)}%`)); }
+    catch (e) {
+      msg(e.code === 'NO_LOCAL' ? '이 기기에는 이 파일이 없어요. 파일을 넣은 기기와 같은 이메일로 로그인하면 받아 와요.'
+        : e.code === 'NOT_YET' ? '다른 기기에서 아직 올리는 중이에요. 잠시 뒤에 다시 열어 주세요.'
+          : e.fs === 403 ? '계정에서 파일을 받을 수 없어요. Firebase 보안 규칙에 파일 자리를 추가해야 해요.'
+            : '파일을 받아 오지 못했어요. 인터넷 연결을 확인해 주세요.');
+      return;
+    }
+    if (!stack.includes(o)) return;
+    file = new File([buf], f.n, { type: typeOf(f) });
+    url = URL.createObjectURL(file);
+    $('#fv-out', el).disabled = false;
+    const k = kindOf(f);
+    const other = why => {
+      box.innerHTML = `<div class="card fv-info"><span class="fi k-${k}">${esc(badgeOf(f))}</span><b>${esc(f.n)}</b><small>${fsize(buf.byteLength)}</small>
+        <p class="note">${why} 아래 버튼을 누르고 ${k === 'hwp' ? '한컴오피스 뷰어 같은 ' : ''}다른 앱을 고르면 열 수 있어요. ‘파일에 저장’도 할 수 있어요.</p>
+        <button type="button" class="btn pri" id="fv-out2">다른 앱에서 열기 · 저장</button></div>`;
+      $('#fv-out2', box).addEventListener('click', out);
+    };
+    if (k === 'pdf') {
+      try { stop = await showPdf(box, buf, el); if (!stack.includes(o)) stop(); }
+      catch (e) { other('이 PDF는 앱 안에서 열지 못했어요.'); }
+    } else if (k === 'img') {
+      box.innerHTML = `<div class="fv-img"><img alt="${esc(f.n)}" src="${url}"></div>`;
+      $('img', box).addEventListener('error', () => other('이 사진은 앱 안에서 열지 못했어요.'));
+    } else other('이 파일은 앱 안에서 바로 볼 수 없어요.');
+  })();
+}
+
+/* 수업 기록 화면의 파일 목록 */
+function fileState(f, local) {
+  if (fNow[f.id] === 'up') return '계정에 올리는 중…';
+  if (fNow[f.id] === 'down' || fDown[f.id]) return '받아 오는 중…';
+  if (!local) return '';
+  const m = local.get(f.id);
+  if (!m) return syncOn() ? '다른 기기에 있어요 · 누르면 받아 와요' : '이 기기에 없어요';
+  if (!fileRefs().has(f.id)) return '저장 전';
+  if (!syncOn()) return '';
+  if (m.up === acct.uid) return '계정에 저장됨 ✓';
+  return fNoRule ? '이 기기에만 있어요' : '계정에 올리기 전';
+}
+function bindFiles(box, list, after) {
+  let local = null;
+  const draw = () => {
+    box.innerHTML = !list.length ? '<p class="fl-empty">아직 넣은 파일이 없어요</p>' : list.map(f => {
+      const st = fileState(f, local);
+      return `<div class="fl" data-id="${f.id}">
+        <button type="button" class="fo" data-open="${f.id}"><span class="fi k-${kindOf(f)}">${esc(badgeOf(f))}</span><span class="fn"><b>${esc(f.n)}</b><small>${fsize(f.z || 0)}${st ? ' · ' + esc(st) : ''}</small></span></button>
+        <button type="button" class="del" data-del="${f.id}" aria-label="파일 빼기">${IC.trash}</button></div>`;
+    }).join('');
+    if (after) after();
+  };
+  const refresh = () => fAll().then(a => { local = new Map(a.map(m => [m.id, m])); draw(); });
+  draw(); refresh();
+  box.addEventListener('click', e => {
+    const d = e.target.closest('[data-del]');
+    if (d) { const i = list.findIndex(x => x.id === d.dataset.del); if (i >= 0) { list.splice(i, 1); draw(); } return; }
+    const op = e.target.closest('[data-open]');
+    if (op) { const f = list.find(x => x.id === op.dataset.open); if (f) openFile(f); }
+  });
+  return {
+    refresh,
+    async add(files) {
+      let big = 0, bad = 0;
+      for (const file of files) {
+        if (file.size > FMAX) { big++; continue; }
+        try {
+          const buf = await file.arrayBuffer();
+          const f = { id: uid(), n: file.name || '파일', t: file.type || '', z: buf.byteLength, c: chunks(buf.byteLength), at: new Date().toISOString() };
+          draftFiles.add(f.id);
+          await fPut({ ...f, up: '' }, buf);
+          list.push(f);
+        } catch (e) { bad++; }
+      }
+      await refresh();
+      if (big) toast(`25MB보다 큰 파일 ${big}개는 넣지 못했어요`);
+      else if (bad) toast('파일을 넣지 못했어요. 기기 저장 공간을 확인해 주세요');
+    },
+  };
+}
+
 function openClass(cid, d) {
   const c = course(cid); if (!c) return;
   const key = cid + '@' + d;
   const saved = S.rec[key] || {};
-  const r = { at: saved.at || '', topic: saved.topic || '', hw: toDraftItems(saved.hw), links: (saved.links || []).map(x => ({ id: x.id || uid(), n: x.n || '', u: x.u || '' })), due: saved.due || '' };
+  const r = { at: saved.at || '', topic: saved.topic || '', hw: toDraftItems(saved.hw), links: (saved.links || []).map(x => ({ id: x.id || uid(), n: x.n || '', u: x.u || '' })), due: saved.due || '',
+    files: (saved.files || []).filter(f => f && f.id).map(f => ({ ...f })), memo: saved.memo || '' };
+  const held = new Set(r.files.map(f => f.id));     // 이 화면이 열려 있는 동안 지우지 않을 파일
+  for (const id of held) draftFiles.add(id);
   if (!r.hw.length) r.hw.push(newHw());
   if (!r.links.length) r.links.push(newLk());
-  const snap = () => JSON.stringify({ at: r.at, topic: r.topic.trim(), hw: normItems(r.hw), links: normLinks(r.links), due: r.due });
+  const snap = () => JSON.stringify({ at: r.at, topic: r.topic.trim(), hw: normItems(r.hw), links: normLinks(r.links), due: r.due, f: r.files.map(f => f.id), m: r.memo.trim() });
   const orig = snap();
   const col = colorOf(c.subj), hol = HOL[d];
   const ov = classesOn(d).filter(o => o !== c && tm(o.s) < tm(c.e) && tm(c.s) < tm(o.e));
@@ -919,9 +1284,21 @@ function openClass(cid, d) {
         <button type="button" class="add" id="f-lk-add">${IC.plus}링크 추가</button>
         <p class="note">메시지를 통째로 붙여넣어도 링크만 남겨요.</p>
       </div>
+      <div class="card">
+        <h3>5. 파일 <small>PDF·한글 파일 같은 수업 자료</small></h3>
+        <div class="rows" id="f-fl"></div>
+        <label class="add" for="f-fl-in">${IC.plus}파일 추가</label>
+        <input type="file" id="f-fl-in" class="vh" multiple tabindex="-1">
+        <p class="note" id="f-fl-note"></p>
+      </div>
+      <div class="card">
+        <h3>6. 메모</h3>
+        <textarea class="fld memo" id="f-memo" aria-label="메모">${esc(r.memo)}</textarea>
+      </div>
     </div>
     <footer class="pfoot"><button type="button" class="btn pri sv">저장</button></footer>`,
-  { dirty: () => snap() !== orig, save: () => doSave(), onClose: () => renderAll() });
+  { dirty: () => snap() !== orig, save: () => doSave(),
+    onClose: () => { fileRedraw = null; for (const id of held) draftFiles.delete(id); fileGC(); renderAll(); } });
   const el = o.el;
 
   $('#f-att', el).addEventListener('click', e => {
@@ -934,14 +1311,37 @@ function openClass(cid, d) {
   $('#f-hw-add', el).addEventListener('click', () => hw.add());
   const lk = bindLinks($('#f-lk', el), r.links);
   $('#f-lk-add', el).addEventListener('click', () => lk.add());
+  const fnote = () => {
+    const n = $('#f-fl-note', el); if (!n) return;
+    const bad = syncOn() && fNoRule;
+    n.classList.toggle('bad', bad);
+    n.textContent = bad ? '계정에 파일을 올리지 못했어요. Firebase 보안 규칙에 파일 자리를 추가해야 해요. 파일은 이 기기에는 저장돼 있어요.'
+      : syncOn() ? '로그인한 다른 기기에서도 열 수 있어요. 파일 하나에 25MB까지 넣을 수 있어요.'
+        : '파일은 이 기기 안에 저장돼요. 로그인하면 다른 기기에서도 열 수 있어요. 파일 하나에 25MB까지 넣을 수 있어요.';
+  };
+  const fl = bindFiles($('#f-fl', el), r.files, fnote);
+  fileRedraw = () => fl.refresh();
+  $('#f-fl-in', el).addEventListener('change', async e => {
+    const files = [...(e.target.files || [])];
+    e.target.value = '';
+    const before = new Set(r.files.map(f => f.id));
+    await fl.add(files);
+    for (const f of r.files) if (!before.has(f.id)) held.add(f.id);
+  });
+  $('#f-memo', el).addEventListener('input', e => { r.memo = e.target.value; });
   const dueRefresh = () => { $('#f-due-txt', el).innerHTML = dueHtml(c, d, r); $('#f-due-x', el).hidden = !r.due; $('#f-due', el).value = r.due; };
   $('#f-due', el).addEventListener('change', e => { r.due = e.target.value || ''; dueRefresh(); });
   $('#f-due-x', el).addEventListener('click', () => { r.due = ''; dueRefresh(); });
 
   function doSave() {
     const n = { at: r.at, topic: r.topic.trim(), hw: normItems(r.hw), links: normLinks(r.links), due: r.due };
-    if (!n.at && !n.topic && !n.hw.length && !n.links.length && !n.due) delete S.rec[key];
+    const files = r.files.map(f => ({ id: f.id, n: f.n, t: f.t || '', z: f.z || 0, c: f.c || 1, at: f.at || '' })), memo = r.memo.replace(/\s+$/, '');
+    if (files.length) n.files = files;
+    if (memo) n.memo = memo;
+    const gone = ((S.rec[key] && S.rec[key].files) || []).filter(f => !files.some(x => x.id === f.id));
+    if (!n.at && !n.topic && !n.hw.length && !n.links.length && !n.due && !files.length && !memo) delete S.rec[key];
     else S.rec[key] = n;
+    dropFiles(gone);
     commit(n.hw.length ? '저장했어요 · 공부 계획을 다시 세웠어요' : '저장했어요');
     return true;
   }
@@ -1300,7 +1700,7 @@ function openSettings(focus) {
       </div>
       <div class="card">
         <h3>데이터 백업</h3>
-        <p class="note">로그인하지 않았다면 기록은 이 기기 안에만 저장돼요. 기기를 바꾸거나 브라우저 데이터를 지우기 전에 백업해 두세요.</p>
+        <p class="note">로그인하지 않았다면 기록은 이 기기 안에만 저장돼요. 기기를 바꾸거나 브라우저 데이터를 지우기 전에 백업해 두세요. 수업 기록에 넣은 파일(PDF 등)은 백업에 들어가지 않아요.</p>
         <div class="btnrow"><button type="button" class="btn sm" id="s-dl">파일로 저장</button><button type="button" class="btn sm" id="s-cp">백업 글 복사</button><button type="button" class="btn sm" id="s-up">파일 불러오기</button><input type="file" id="s-file" accept=".json,application/json,text/plain" hidden></div>
         <label class="lbl" for="s-paste">백업 글 붙여넣어 복원</label>
         <textarea class="fld" id="s-paste" placeholder="복사해 둔 백업 글을 여기에 붙여넣고 ‘복원’을 누르세요"></textarea>
@@ -1360,16 +1760,19 @@ function openSettings(focus) {
     const v = await ask('백업으로 되돌릴까요?', '지금 이 기기에 있는 기록은 백업 내용으로 바뀌어요.', [{ t: '복원하기', v: 'y', cls: 'pri' }, { t: '취소', v: null, cls: 'plain' }]);
     if (v !== 'y') return;
     const meta = { mt: S.mt, eh: S.eh }, tt = S.tt;   // 연동 정보는 그대로 → 복원한 기록이 가장 최근 기록이 됨
+    const had = fileRefs();
     load(clone(d)); S.mt = meta.mt; S.eh = meta.eh;
+    const keep = fileRefs(); dropFiles([...had.values()].filter(f => !keep.has(f.id)));
     if (!S.tt && tt) { S.tt = tt; useTT(tt); }       // 시간표가 없는 백업이면 지금 시간표를 그대로 둠
     o.onClose = () => renderAll();
     finish(o);
     commit('백업을 복원했어요');
   }
   $('#s-reset', el).addEventListener('click', async () => {
-    const v = await ask('모든 기록을 지울까요?', `출결·숙제·링크·개인 공부·계획이 모두 지워지고 되돌릴 수 없어요.${syncOn() ? ' 연동된 다른 기기의 기록도 함께 지워져요.' : ''} 먼저 백업해 두는 걸 추천해요.`, [{ t: '모두 지우기', v: 'y', cls: 'dan' }, { t: '취소', v: null, cls: 'plain' }]);
+    const v = await ask('모든 기록을 지울까요?', `출결·숙제·링크·파일·메모·개인 공부·계획이 모두 지워지고 되돌릴 수 없어요.${syncOn() ? ' 연동된 다른 기기의 기록도 함께 지워져요.' : ''} 먼저 백업해 두는 걸 추천해요.`, [{ t: '모두 지우기', v: 'y', cls: 'dan' }, { t: '취소', v: null, cls: 'plain' }]);
     if (v !== 'y') return;
     const meta = { mt: S.mt, eh: S.eh }, tt = S.tt;   // 시간표는 기록이 아니라서 남겨 둠
+    dropFiles([...fileRefs().values()]);
     try { localStorage.removeItem(KEY); } catch (er) { /* 무시 */ }
     load(); S.mt = meta.mt; S.eh = meta.eh;
     if (tt) { S.tt = tt; useTT(tt); }
@@ -1580,6 +1983,7 @@ load();
   syncUI();
   await sync();
   if (S.tt) dropOldJs();
+  fileGC();
 })();
 try { const h = history.state; if (h && h.d > 0) { ignorePop++; history.go(-h.d); } else history.replaceState({ d: 0 }, ''); } catch (e) { histOk = false; }
 try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* 무시 */ }

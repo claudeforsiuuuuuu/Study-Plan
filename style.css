@@ -385,3 +385,37 @@ select.fld { -webkit-appearance: none; appearance: none; padding-right: 34px; ba
 @media (prefers-reduced-motion: reduce) {
   .page, #toast { transition: none; }
 }
+
+/* ----- 수업 자료 파일 ----- */
+.vh { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; clip: rect(0 0 0 0); pointer-events: none; }
+label.add { cursor: pointer; }
+.fl { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--line2); }
+.fo { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; text-align: left; padding: 4px; margin-left: -4px; border-radius: 10px; }
+.fo:active { background: var(--sf2); }
+.fi { flex: none; width: 44px; height: 44px; border-radius: 10px; display: grid; place-items: center; font-size: 12px; font-weight: 800; color: #fff; background: #64748b; letter-spacing: -.02em; }
+.fi.k-pdf { background: #dc2626; }
+.fi.k-hwp { background: #2563eb; }
+.fi.k-img { background: #16a34a; }
+.fn { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.fn b { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fn small { font-size: 12px; color: var(--mut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fl-empty { font-size: 14px; color: var(--mut); padding: 6px 0 2px; }
+textarea.memo { min-height: 120px; line-height: 1.5; }
+.pbody.fv { overflow: auto; padding: 0; background: var(--sf2); }
+.pbody.fv > * { max-width: none; }
+.fv-msg { padding: 48px 20px; text-align: center; color: var(--mut); font-size: 15px; line-height: 1.5; }
+.pdfv { width: calc(100% * var(--z, 1)); padding: 10px 10px 84px; display: flex; flex-direction: column; gap: 10px; }
+.pp { width: 100%; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .18); }
+.pp canvas { display: block; width: 100%; height: 100%; }
+.zbar { position: absolute; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 24px; background: rgba(24, 24, 27, .88); color: #fff; z-index: 2; }
+.zbar button { width: 42px; height: 42px; border-radius: 50%; font-size: 22px; font-weight: 700; color: #fff; display: grid; place-items: center; }
+.zbar button:active { background: rgba(255, 255, 255, .16); }
+.zbar span { min-width: 64px; text-align: center; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.fv-img { padding: 10px; }
+.fv-img img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.fv-info { margin: 18px auto 0; max-width: 520px !important; width: calc(100% - 28px); display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+.fv-info .fi { width: 64px; height: 64px; font-size: 15px; border-radius: 14px; }
+.fv-info b { font-size: 16px; word-break: break-all; }
+.fv-info small { color: var(--mut); font-size: 13px; }
+.fv-info .note { margin-top: 6px; line-height: 1.5; }
+.fv-info .btn { margin-top: 10px; width: 100%; height: 50px; white-space: normal; }
