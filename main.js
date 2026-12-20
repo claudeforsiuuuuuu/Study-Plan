@@ -6,7 +6,7 @@
    데이터는 이 기기(브라우저)의 localStorage 에 저장됩니다.
    ===================================================================== */
 
-const APP_VER = '1.6.4';
+const APP_VER = '1.6.5';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
@@ -201,16 +201,16 @@ function cut(iv, s, e) {         // 구간 목록에서 [s,e) 빼기
 }
 /* 그날 공부할 수 있는 시간 구간
    - 방학 전 월~목: 8교시·야자 중 '불가능'이 아닌 것
-   - 방학 전 자습 없는 평일(금요일): 공부 시간 0
+   - 방학 전 자습 없는 평일(금요일): 학교 끝난 뒤(8교시 시작 시각)부터 설정한 공부 시간대 끝까지 - 저녁 시간
    - 그 외(주말·방학·빨간날): 설정한 공부 시간대 - 식사 시간
    - 공통: 실제로 가는 학원 수업 시간(+오가는 시간)은 뺌 */
 function freeIv(d) {
   const st = S.set, tr = Math.max(0, +st.travel || 0);
   let iv;
-  if (isPreOff(d)) return [];
   if (isSchool(d)) iv = SLOTS.filter(x => slotSt(x.id, d) !== 'no').map(x => [tm(x.s), tm(x.e), x.sh]);
   else {
-    const a = tm(st.start); let b = tm(st.end); if (b <= a) b = 1440;
+    let a = tm(st.start), b = tm(st.end); if (b <= a) b = 1440;
+    if (isPreOff(d)) a = Math.max(a, SLOTS.length ? Math.min(...SLOTS.map(x => tm(x.s))) : 1000);
     iv = [[a, b, '']];
     for (const [p, q] of [[st.l1, st.l2], [st.d1, st.d2]]) if (p && q && tm(q) > tm(p)) iv = cut(iv, tm(p), tm(q));
   }
@@ -229,13 +229,13 @@ function freeMin(d, lo = 0, hi = 1440) {
 
 /* 숙제 기간: 언제부터 언제까지 할 수 있는지 */
 function hwWin(c, d, r) {
-  // 마감: 수업 날부터 일주일 (토요일 수업 → 다음 주 금요일까지)
+  // 마감: 수업 날부터 일주일 (토요일 수업 → 다음 주 금요일까지). 마감일 당일까지 공부할 수 있어요
   const w = { sd: d, sm: tm(c.e), pref: d, pe: '', dd: r && r.due ? r.due : add(d, 6), rule: r && r.due ? 'custom' : 'week' };
   w.pe = w.dd;
   if (d < VAC && [5, 6, 0].includes(dow(d))) {
-    // 방학 전 금·토·일 수업 → 다음 주 월~목(8교시·야자)에 나눠서 끝내기
-    const mon = add(d, (8 - dow(d)) % 7), thu = add(mon, 3);
-    w.pref = mon; w.pe = thu < w.dd ? thu : w.dd; w.pre = 1;
+    // 방학 전 금·토·일 수업 → 다음 주 월요일부터 마감일까지 나눠서 끝내기
+    const mon = add(d, (8 - dow(d)) % 7);
+    if (mon <= w.dd) { w.pref = mon; w.pre = 1; }
   }
   return w;
 }
@@ -313,7 +313,7 @@ function replan() {
       W[d] = freeMin(d, lo, 1440);
     }
     const ok = days.filter(d => W[d] >= 15);
-    const win = ok.filter(d => d >= t.pref && d <= t.pe);   // 방학 전 주말 숙제 → 다음 주 월~목
+    const win = ok.filter(d => d >= t.pref && d <= t.pe);   // 방학 전 주말 숙제 → 다음 주 월요일~마감일
     const pool = win.length ? win : ok.length ? ok : days;
     const e = {};
     for (const d of pool) e[d] = W[d] >= 15 ? W[d] : 60;
@@ -1704,7 +1704,7 @@ function openSettings(focus) {
       <div class="card" id="s-tt"></div>
       <div class="card">
         <h3>공부 시간 계산</h3>
-        <p class="note">주말·방학·빨간날에 공부할 수 있는 시간대예요. 방학 전 월~목은 8교시·야자 시간만 계산하고, 방학 전 금요일은 자습 시간이 없는 날로 계산해요.</p>
+        <p class="note">주말·방학·빨간날에 공부할 수 있는 시간대예요. 방학 전 월~목은 8교시·야자 시간만 계산하고, 방학 전 금요일은 학교 끝난 뒤(8교시 시작 시각)부터 계산해요.</p>
         <div class="setrow"><span>공부 시간대</span><input type="time" id="s-start" value="${esc(S.set.start)}"><span class="tilde">~</span><input type="time" id="s-end" value="${esc(S.set.end)}"></div>
         <div class="setrow"><span>점심 (제외)</span><input type="time" id="s-l1" value="${esc(S.set.l1)}"><span class="tilde">~</span><input type="time" id="s-l2" value="${esc(S.set.l2)}"></div>
         <div class="setrow"><span>저녁 (제외)</span><input type="time" id="s-d1" value="${esc(S.set.d1)}"><span class="tilde">~</span><input type="time" id="s-d2" value="${esc(S.set.d2)}"></div>
