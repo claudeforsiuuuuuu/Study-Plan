@@ -6,7 +6,7 @@
    데이터는 이 기기(브라우저)의 localStorage 에 저장됩니다.
    ===================================================================== */
 
-const APP_VER = '1.6.1';
+const APP_VER = '1.6.2';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
@@ -410,6 +410,7 @@ function openPage(html, opt = {}) {
   el.addEventListener('click', e => { if (e.target.closest('.back')) goBack(); });
   return o;
 }
+let updPending = false;          // 새 버전이 있는데 쓰던 화면이 열려 있어서 기다리는 중
 function closeTop(o) {
   const i = stack.indexOf(o); if (i < 0) return;
   stack.splice(i, 1);
@@ -418,6 +419,7 @@ function closeTop(o) {
   if (!stack.length) document.body.classList.remove('locked');
   syncHist();
   if (o.onClose) o.onClose();
+  if (updPending && !stack.length) setTimeout(() => { if (!stack.length && !dlg) location.reload(); }, 400);
 }
 function finish(o) { o.dirty = null; closeTop(o); }   // 저장 후 닫기
 function goBack() {                                     // 화면의 '뒤로' 버튼
@@ -1932,7 +1934,27 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   if (!stack.length) { lastDay = today(); renderAll(); }
   sync();
+  checkUpdate();
 });
+
+/* 새 버전 확인: 앱을 열거나 다시 볼 때 서버에 있는 앱 파일의 버전을 보고, 바뀌었으면 새로 고침
+   (휴대폰이 예전 파일을 잠깐 기억해 두는 것 때문에 업데이트가 늦게 보이는 것을 막음) */
+let updAt = 0;
+async function checkUpdate() {
+  if (inFrame || !/^https?:$/.test(location.protocol) || Date.now() - updAt < 30000) return;
+  updAt = Date.now();
+  try {
+    const r = await fetch('main.js', { cache: 'no-cache' });
+    if (!r.ok) return;
+    const m = (await r.text()).match(/const APP_VER = '([^']+)'/);
+    if (!m || m[1] === APP_VER) return;
+    let tried = ''; try { tried = sessionStorage.getItem('study-planner-upd') || ''; } catch (e) { /* 무시 */ }
+    if (tried === m[1]) return;          // 이미 한 번 새로 고쳤는데도 안 바뀌면 다시 하지 않음
+    try { sessionStorage.setItem('study-planner-upd', m[1]); } catch (e) { /* 무시 */ }
+    if (!stack.length && !dlg) location.reload();
+    else updPending = true;              // 쓰던 화면을 닫으면 새로 고침
+  } catch (e) { /* 인터넷 없음 */ }
+}
 addEventListener('online', () => sync());
 setInterval(() => { if (!document.hidden) sync(); }, 20000);   // 다른 기기에서 적은 것 받아 오기
 
@@ -1978,6 +2000,7 @@ load();
   await sync();
   if (S.tt) dropOldJs();
   fileGC();
+  checkUpdate();
 })();
 try { const h = history.state; if (h && h.d > 0) { ignorePop++; history.go(-h.d); } else history.replaceState({ d: 0 }, ''); } catch (e) { histOk = false; }
 try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* 무시 */ }
