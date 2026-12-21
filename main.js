@@ -6,7 +6,7 @@
    데이터는 이 기기(브라우저)의 localStorage 에 저장됩니다.
    ===================================================================== */
 
-const APP_VER = '1.6.7';
+const APP_VER = '1.6.8';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
@@ -287,15 +287,21 @@ function tasks() {
 }
 
 /* 체크한 항목과 지난 날짜의 항목은 그대로 두고, 오늘(지금 시각) 이후의 나머지만 다시 배치.
+   오늘 계획도 그대로 둠: 그 숙제(시간·며칠·마감)와 오늘 공부할 수 있는 시간(불가능 표시 등)이 그대로면.
+   → 저녁에 시간표를 바꾸거나 다른 숙제를 적어도 오늘 할 일이 뒤로 밀리지 않음
    한 숙제는 고른 날들에 똑같이 나누고, 어느 날에 넣을지는 그날 공부할 수 있는 시간에 비례(상대적으로): 시간이 많은 날에 더 많이 */
+const taskSig = t => cyrb(`${t.min}|${t.days}|${t.dd}|${t.pref}|${t.pe}`);
 function replan() {
   const T = today(), N = nowM();
   const ts = tasks();
-  const keys = new Set(ts.map(t => t.k));
-  const keep = S.plan.filter(s => keys.has(s.k) && (s.ok || s.d < T));
+  const byK = new Map(ts.map(t => [t.k, t]));
+  const capT = freeMin(T);                 // 오늘 하루 전체 공부 시간 (지금 시각과 상관없이)
+  const stay = s => s.d === T && (s.ts == null || s.ts === taskSig(byK.get(s.k))) && (s.cap == null || s.cap === capT);
+  const keep = S.plan.filter(s => byK.has(s.k) && (s.ok || s.d < T || stay(s)));
   const kept = new Set(keep), reuse = {};          // 같은 날 같은 항목이면 번호(id)를 그대로 씀 → 다른 기기의 체크와 잘 맞음
   for (const s of S.plan) if (!kept.has(s)) (reuse[s.k + '|' + s.d] ||= []).push(s.id);
   const used = {};                         // 날짜별로 이미 배치한 양
+  for (const s of keep) if (s.d === T && !s.ok) used[T] = (used[T] || 0) + s.m;   // 그대로 둔 오늘 할 일
   const fresh = [];
 
   for (const t of ts) {
@@ -308,6 +314,10 @@ function replan() {
     for (let d = from; d <= t.dd && days.length < 62; d = add(d, 1)) days.push(d);
     const late = !days.length;            // 마감이 이미 지남 → 오늘로
     if (late) days = [T];
+    else {                                // 이미 이 숙제가 있는 날(체크했거나 그대로 둔 오늘)에는 또 넣지 않음
+      const has = new Set(mine.map(s => s.d)), fr = days.filter(d => !has.has(d));
+      if (fr.length) days = fr;
+    }
 
     // 그날 이 숙제에 쓸 수 있는 시간 (수업 날은 수업이 끝난 뒤, 오늘은 지금부터)
     const W = {};
@@ -344,7 +354,7 @@ function replan() {
     for (const d of pick) {
       const m = Math.round(amt[d]); if (m < 1) continue;
       used[d] = (used[d] || 0) + m;
-      const s = { id: (reuse[t.k + '|' + d] || []).shift() || uid(), k: t.k, d, m, ok: false };
+      const s = { id: (reuse[t.k + '|' + d] || []).shift() || uid(), k: t.k, d, m, ok: false, ts: taskSig(t), cap: freeMin(d) };
       if (late) s.late = 1;
       fresh.push(s);
     }
