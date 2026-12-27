@@ -6,7 +6,7 @@
    데이터는 이 기기(브라우저)의 localStorage 에 저장됩니다.
    ===================================================================== */
 
-const APP_VER = '1.6.8';
+const APP_VER = '1.6.9';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
@@ -46,7 +46,7 @@ const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platfor
 
 /* ---------- 시간표: 코드에는 없고, 계정(기기)에 저장된 시간표에서 읽음 ----------
    tt = { first: 캘린더 첫 주, vac: 방학 시작일, slotDays: 방학 전 자습 요일(0=일), slots: [자습 시간], courses: [수업] }
-   수업 = { id, day(0=일), subj, name, tch, s, e, place, from(이날부터), bi(격주), note } */
+   수업 = { id, day(0=일), subj, name, tch, s, e, place, from(이날부터), bi(격주), note, old(시간이 바뀌기 전: [{ to(이날까지), s, e }]) } */
 let FIRST = '', VAC = '', COURSES = [], SLOTS = [], SLOT_DAYS = [];
 const G0 = 9, G1 = 23;        // 캘린더에 보이는 시간 (9시 ~ 23시)
 const okHM = v => /^\d{1,2}:\d{2}$/.test(String(v || ''));
@@ -61,6 +61,10 @@ function cleanTT(tt) {
       if (okDay(c.from)) o.from = c.from;
       if (c.bi) o.bi = true;
       if (c.note) o.note = String(c.note);
+      // 수업 시간이 바뀐 경우: old = [{ to: 이 날까지, s, e }] → 그날까지는 예전 시간, 다음 날부터는 위의 s~e
+      const old = (Array.isArray(c.old) ? c.old : []).filter(x => x && okDay(x.to) && okHM(x.s) && okHM(x.e) && tm(x.e) > tm(x.s))
+        .map(x => ({ to: x.to, s: x.s, e: x.e })).sort((a, b) => a.to.localeCompare(b.to));
+      if (old.length) o.old = old;
       return o;
     });
   const slots = (Array.isArray(tt.slots) ? tt.slots : []).filter(x => x && x.id && okHM(x.s) && okHM(x.e))
@@ -97,6 +101,8 @@ const colorOf = subj => {
 };
 
 const course = id => COURSES.find(c => c.id === id);
+/* 그날의 수업 시간으로 맞춘 수업 (중간에 시간이 바뀐 수업) */
+const onDay = (c, d) => { const o = c && c.old && c.old.find(x => d <= x.to); return o ? { ...c, s: o.s, e: o.e } : c; };
 
 
 /* ---------- 아이콘 ---------- */
@@ -181,14 +187,14 @@ function bioOn(d) {               // 격주 수업: 기준 날짜와 짝수 주 
 }
 function classesOn(d) {
   const w = dow(d);
-  return COURSES.filter(c => c.day === w && d >= (c.from || FIRST) && (!c.bi || bioOn(d)));
+  return COURSES.filter(c => c.day === w && d >= (c.from || FIRST) && (!c.bi || bioOn(d))).map(c => onDay(c, d));
 }
 const isSchool = d => !!VAC && d < VAC && SLOT_DAYS.includes(dow(d)) && !HOL[d];                                  // 방학 전 자습 있는 평일
 const isPreOff = d => !!VAC && d < VAC && dow(d) >= 1 && dow(d) <= 5 && !SLOT_DAYS.includes(dow(d)) && !HOL[d];   // 방학 전 자습 없는 평일
 const slotsOn = d => (isSchool(d) ? SLOTS : []);
 const slotSt = (id, d) => S.slot[id + '@' + d] || '';
 const recOf = (cid, d) => S.rec[cid + '@' + d];
-const rkey = rk => { const i = rk.lastIndexOf('@'); return { c: course(rk.slice(0, i)), d: rk.slice(i + 1) }; };
+const rkey = rk => { const i = rk.lastIndexOf('@'), d = rk.slice(i + 1); return { c: onDay(course(rk.slice(0, i)), d), d }; };
 
 function cut(iv, s, e) {         // 구간 목록에서 [s,e) 빼기
   const out = [];
@@ -1258,7 +1264,7 @@ function bindFiles(box, list, after) {
 }
 
 function openClass(cid, d) {
-  const c = course(cid); if (!c) return;
+  const c = onDay(course(cid), d); if (!c) return;
   const key = cid + '@' + d;
   const saved = S.rec[key] || {};
   const r = { at: saved.at || '', topic: saved.topic || '', hw: toDraftItems(saved.hw), links: (saved.links || []).map(x => ({ id: x.id || uid(), n: x.n || '', u: x.u || '' })), due: saved.due || '',
@@ -1270,7 +1276,7 @@ function openClass(cid, d) {
   const snap = () => JSON.stringify({ at: r.at, topic: r.topic.trim(), hw: normItems(r.hw), links: normLinks(r.links), due: r.due, f: r.files.map(f => f.id), m: r.memo.trim() });
   const orig = snap();
   const col = colorOf(c.subj), hol = HOL[d];
-  const ov = classesOn(d).filter(o => o !== c && tm(o.s) < tm(c.e) && tm(c.s) < tm(o.e));
+  const ov = classesOn(d).filter(o => o.id !== c.id && tm(o.s) < tm(c.e) && tm(c.s) < tm(o.e));
   const ovText = ov.map(o => {
     const orr = recOf(o.id, d);
     return `${o.name} ${who(o)} (${o.s}–${o.e})${orr && orr.at ? ` · ${ATT[orr.at][0]}로 기록됨` : ''}`;
