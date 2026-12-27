@@ -6,7 +6,7 @@
    데이터는 이 기기(브라우저)의 localStorage 에 저장됩니다.
    ===================================================================== */
 
-const APP_VER = '1.7.1';
+const APP_VER = '1.7.2';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
@@ -1557,11 +1557,10 @@ function renderList() {
     .sort((a, b) => (a.day + 6) % 7 - (b.day + 6) % 7 || tm(a.s) - tm(b.s) || tm(a.e) - tm(b.e) || (a.id < b.id ? -1 : 1));
   if (!cs.length) { box.innerHTML = '<div class="blank"><h3>남은 숙제가 없어요</h3></div>'; return; }
   box.innerHTML = cs.map(c => {
-    const dl = Object.keys(by[c.id]).sort();
-    return `<article class="day lg" style="--c:${colorOf(c.subj)}"><h3>${esc(`${WD[c.day]}요일 ${c.name} ${who(c)}`.trim())}</h3>${dl.map(d => {
-      // 부제목 = 수업 주제. 안 적었으면 생략하고, 같은 수업이 여러 주 남아 있을 때만 날짜로 구분
-      const sub = String(recOf(c.id, d).topic || '').trim() || (dl.length > 1 ? `${mdw(d)} 수업` : '');
-      return `${sub ? `<h4>${esc(sub)}</h4>` : ''}<ul class="items">${by[c.id][d].sort((a, b) => a.n - b.n).map(x => `<li class="it" data-k="${esc(x.k)}">
+    return `<article class="day lg" style="--c:${colorOf(c.subj)}"><h3>${esc(`${WD[c.day]}요일 ${c.name} ${who(c)}`.trim())}</h3>${Object.keys(by[c.id]).sort().map(d => {
+      // 부제목 = 수업 주제(수업 날짜). 주제를 안 적었으면 날짜만
+      const tp = String(recOf(c.id, d).topic || '').trim();
+      return `<h4>${esc(tp ? `${tp}(${md(d)})` : `${md(d)} 수업`)}</h4><ul class="items">${by[c.id][d].sort((a, b) => a.n - b.n).map(x => `<li class="it" data-k="${esc(x.k)}">
       <label class="ck"><input type="checkbox" aria-label="${esc(x.t || c.name)} 완료"><span>${IC.check}</span></label>
       <div class="tx" role="button" tabindex="0"><div class="l2">${esc(x.t || '(내용 없음)')}</div></div></li>`).join('')}</ul>`;
     }).join('')}</article>`;
