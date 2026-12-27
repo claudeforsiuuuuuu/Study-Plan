@@ -2,11 +2,11 @@
 {
 /* =====================================================================
    자기주도 학습 플래너
-   1) 캘린더(학원 시간표 + 8교시/야자)  2) 공부 계획  3) 개인 공부
+   1) 캘린더(학원 시간표 + 8교시/야자)  2) 공부 계획  3) 개인 공부  4) 리스트
    데이터는 이 기기(브라우저)의 localStorage 에 저장됩니다.
    ===================================================================== */
 
-const APP_VER = '1.6.9';
+const APP_VER = '1.7.0';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
@@ -1540,6 +1540,54 @@ function renderPer() {
 $('#per-body').addEventListener('click', e => { const b = e.target.closest('.pc'); if (b) openPer(b.dataset.id); });
 $('#per-add').addEventListener('click', () => openPer());
 
+/* =====================================================================
+   5. 리스트: 아직 체크하지 않은 숙제를 수업별로 모아 보기 (날짜 구분 없이, 시간표 순서대로)
+   숙제 하나가 한 줄. 여러 날로 나눈 숙제도 한 줄이고, 체크하면 그 숙제의 남은 날이 모두 체크됨
+   ===================================================================== */
+function renderList() {
+  const box = $('#list-body'); if (!box) return;
+  const T = today(), open = {}, by = {};
+  for (const s of S.plan) if (!s.ok && s.k.startsWith('h|')) (open[s.k] ||= []).push(s);
+  for (const k in open) {
+    const [, rk, id] = k.split('|'), { c, d } = rkey(rk), r = S.rec[rk];
+    const n = r && Array.isArray(r.hw) ? r.hw.findIndex(h => h.id === id) : -1;
+    if (!c || n < 0) continue;
+    (by[c.id] ||= []).push({ k, d, n, t: r.hw[n].t, m: sum(open[k], s => s.m), dd: hwWin(c, d, r).dd });
+  }
+  const cs = Object.keys(by).map(id => onDay(course(id), T))
+    .sort((a, b) => (a.day + 6) % 7 - (b.day + 6) % 7 || tm(a.s) - tm(b.s) || tm(a.e) - tm(b.e) || (a.id < b.id ? -1 : 1));
+  if (!cs.length) { box.innerHTML = '<div class="blank"><h3>남은 숙제가 없어요</h3></div>'; return; }
+  box.innerHTML = cs.map(c => `<article class="day lg"><h3 style="--c:${colorOf(c.subj)}">${esc(`${WD[c.day]}요일 ${c.name} ${who(c)}`.trim())}</h3>
+    <ul class="items">${by[c.id].sort((a, b) => a.d.localeCompare(b.d) || a.n - b.n).map(x => `<li class="it" data-k="${esc(x.k)}">
+      <label class="ck"><input type="checkbox" aria-label="${esc(x.t || c.name)} 완료"><span>${IC.check}</span></label>
+      <div class="tx" role="button" tabindex="0"><div class="l2">${esc(x.t || '(내용 없음)')}</div>
+        <div class="l3">${x.dd < T ? '<span class="late">마감 지남 · </span>' : ''}${mdw(x.d)} 수업 · 마감 ${mdw(x.dd)}</div></div>
+      <div class="tm"><b>${fm(x.m)}</b></div></li>`).join('')}</ul></article>`).join('');
+}
+{
+  const box = $('#list-body');
+  const openRow = e => {
+    const tx = e.target.closest('.tx'); if (!tx) return false;
+    const { c, d } = rkey(tx.closest('.it').dataset.k.split('|')[1]);
+    if (c) openClass(c.id, d);
+    return true;
+  };
+  if (box) {
+    box.addEventListener('change', e => {
+      const cb = e.target.closest('.ck input'); if (!cb) return;
+      const k = cb.closest('.it').dataset.k, ids = new Set();
+      for (const s of S.plan) if (s.k === k && !s.ok) { s.ok = true; s.okAt = today(); ids.add(s.id); }
+      save(); renderAll();
+      toast('체크했어요', { t: '되돌리기', f: () => {
+        for (const s of S.plan) if (ids.has(s.id)) { s.ok = false; delete s.okAt; }
+        save(); renderAll();
+      } });
+    });
+    box.addEventListener('click', openRow);
+    box.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('tx')) { e.preventDefault(); openRow(e); } });
+  }
+}
+
 const SUBJECTS = Object.keys(COLORS);    // 학원 과목만
 /* 관련 학원 수업: 그 과목의 지난 수업 목록 (최근 것부터) */
 function pastClasses(subj, extra) {
@@ -1960,7 +2008,7 @@ function setTab(t) {
 }
 $('#nav').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (b) setTab(b.dataset.tab); });
 
-function renderAll() { renderCal(); renderPlan(); renderPer(); renderTip(); }
+function renderAll() { renderCal(); renderPlan(); renderPer(); renderList(); renderTip(); }
 
 // 상단 바 높이 → 캘린더 요일 줄이 그 아래에 붙도록
 {
