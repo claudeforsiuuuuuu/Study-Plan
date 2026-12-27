@@ -6,7 +6,7 @@
    데이터는 이 기기(브라우저)의 localStorage 에 저장됩니다.
    ===================================================================== */
 
-const APP_VER = '1.7.0';
+const APP_VER = '1.7.1';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
@@ -1546,23 +1546,26 @@ $('#per-add').addEventListener('click', () => openPer());
    ===================================================================== */
 function renderList() {
   const box = $('#list-body'); if (!box) return;
-  const T = today(), open = {}, by = {};
-  for (const s of S.plan) if (!s.ok && s.k.startsWith('h|')) (open[s.k] ||= []).push(s);
-  for (const k in open) {
+  const T = today(), open = new Set(S.plan.filter(s => !s.ok && s.k.startsWith('h|')).map(s => s.k)), by = {};
+  for (const k of open) {
     const [, rk, id] = k.split('|'), { c, d } = rkey(rk), r = S.rec[rk];
     const n = r && Array.isArray(r.hw) ? r.hw.findIndex(h => h.id === id) : -1;
     if (!c || n < 0) continue;
-    (by[c.id] ||= []).push({ k, d, n, t: r.hw[n].t, m: sum(open[k], s => s.m), dd: hwWin(c, d, r).dd });
+    ((by[c.id] ||= {})[d] ||= []).push({ k, n, t: r.hw[n].t });
   }
   const cs = Object.keys(by).map(id => onDay(course(id), T))
     .sort((a, b) => (a.day + 6) % 7 - (b.day + 6) % 7 || tm(a.s) - tm(b.s) || tm(a.e) - tm(b.e) || (a.id < b.id ? -1 : 1));
   if (!cs.length) { box.innerHTML = '<div class="blank"><h3>남은 숙제가 없어요</h3></div>'; return; }
-  box.innerHTML = cs.map(c => `<article class="day lg"><h3 style="--c:${colorOf(c.subj)}">${esc(`${WD[c.day]}요일 ${c.name} ${who(c)}`.trim())}</h3>
-    <ul class="items">${by[c.id].sort((a, b) => a.d.localeCompare(b.d) || a.n - b.n).map(x => `<li class="it" data-k="${esc(x.k)}">
+  box.innerHTML = cs.map(c => {
+    const dl = Object.keys(by[c.id]).sort();
+    return `<article class="day lg" style="--c:${colorOf(c.subj)}"><h3>${esc(`${WD[c.day]}요일 ${c.name} ${who(c)}`.trim())}</h3>${dl.map(d => {
+      // 부제목 = 수업 주제. 안 적었으면 생략하고, 같은 수업이 여러 주 남아 있을 때만 날짜로 구분
+      const sub = String(recOf(c.id, d).topic || '').trim() || (dl.length > 1 ? `${mdw(d)} 수업` : '');
+      return `${sub ? `<h4>${esc(sub)}</h4>` : ''}<ul class="items">${by[c.id][d].sort((a, b) => a.n - b.n).map(x => `<li class="it" data-k="${esc(x.k)}">
       <label class="ck"><input type="checkbox" aria-label="${esc(x.t || c.name)} 완료"><span>${IC.check}</span></label>
-      <div class="tx" role="button" tabindex="0"><div class="l2">${esc(x.t || '(내용 없음)')}</div>
-        <div class="l3">${x.dd < T ? '<span class="late">마감 지남 · </span>' : ''}${mdw(x.d)} 수업 · 마감 ${mdw(x.dd)}</div></div>
-      <div class="tm"><b>${fm(x.m)}</b></div></li>`).join('')}</ul></article>`).join('');
+      <div class="tx" role="button" tabindex="0"><div class="l2">${esc(x.t || '(내용 없음)')}</div></div></li>`).join('')}</ul>`;
+    }).join('')}</article>`;
+  }).join('');
 }
 {
   const box = $('#list-body');
