@@ -6,7 +6,7 @@
    데이터는 이 기기(브라우저)의 localStorage 에 저장됩니다.
    ===================================================================== */
 
-const APP_VER = '1.8.1';
+const APP_VER = '1.8.2';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
@@ -1541,17 +1541,24 @@ $('#per-body').addEventListener('click', e => { const b = e.target.closest('.pc'
 $('#per-add').addEventListener('click', () => openPer());
 
 /* =====================================================================
-   5. 리스트: 아직 체크하지 않은 숙제를 수업별로 모아 보기 (날짜 구분 없이, 시간표 순서대로)
+   5. 리스트: 숙제를 수업별로 모아 보기 (날짜 구분 없이, 시간표 순서대로)
    숙제 하나가 한 줄. 여러 날로 나눈 숙제도 한 줄이고, 체크하면 그 숙제의 남은 날이 모두 체크됨
+   체크한 숙제는 줄이 그어진 채 제자리에 남고, 마감이 지나면 빠짐 (체크 안 한 숙제는 마감이 지나도 남음)
    ===================================================================== */
 function renderList() {
   const box = $('#list-body'); if (!box) return;
-  const T = today(), open = new Set(S.plan.filter(s => !s.ok && s.k.startsWith('h|')).map(s => s.k)), by = {};
-  for (const k of open) {
+  const T = today(), ks = {}, by = {};      // ks: 숙제마다 다 체크했는지, 마지막으로 체크한 날
+  for (const s of S.plan) if (s.k.startsWith('h|')) {
+    const x = ks[s.k] ||= { ok: true, at: '' };
+    if (!s.ok) x.ok = false; else if ((s.okAt || '') > x.at) x.at = s.okAt;
+  }
+  for (const k in ks) {
     const [, rk, id] = k.split('|'), { c, d } = rkey(rk), r = S.rec[rk];
     const n = r && Array.isArray(r.hw) ? r.hw.findIndex(h => h.id === id) : -1;
     if (!c || n < 0) continue;
-    ((by[c.id] ||= {})[d] ||= []).push({ k, n, t: r.hw[n].t });
+    const { ok, at } = ks[k];
+    if (ok && hwWin(c, d, r).dd < T && at < T) continue;
+    ((by[c.id] ||= {})[d] ||= []).push({ k, n, t: r.hw[n].t, ok });
   }
   const cs = Object.keys(by).map(id => onDay(course(id), T))
     .sort((a, b) => (a.day + 6) % 7 - (b.day + 6) % 7 || tm(a.s) - tm(b.s) || tm(a.e) - tm(b.e) || (a.id < b.id ? -1 : 1));
@@ -1560,14 +1567,14 @@ function renderList() {
     return `<article class="day lg" style="--c:${colorOf(c.subj)}"><h3>${esc(`${WD[c.day]}요일 ${c.name} ${who(c)}`.trim())}</h3>${Object.keys(by[c.id]).sort().map(d => {
       // 부제목 = 수업 주제(수업 날짜). 주제를 안 적었으면 날짜만
       const tp = String(recOf(c.id, d).topic || '').trim();
-      return `<h4>${esc(tp ? `${tp}(${md(d)})` : `${md(d)} 수업`)}</h4><ul class="items">${by[c.id][d].sort((a, b) => a.n - b.n).map(x => `<li class="it" data-k="${esc(x.k)}">
-      <label class="ck"><input type="checkbox" aria-label="${esc(x.t || c.name)} 완료"><span>${IC.check}</span></label>
+      return `<h4>${esc(tp ? `${tp}(${md(d)})` : `${md(d)} 수업`)}</h4><ul class="items">${by[c.id][d].sort((a, b) => a.n - b.n).map(x => `<li class="it ${x.ok ? 'ok' : ''}" data-k="${esc(x.k)}">
+      <label class="ck"><input type="checkbox" ${x.ok ? 'checked' : ''} aria-label="${esc(x.t || c.name)} 완료"><span>${IC.check}</span></label>
       <div class="tx" role="button" tabindex="0"><div class="l2">${esc(x.t || '(내용 없음)')}</div></div></li>`).join('')}</ul>`;
     }).join('')}</article>`;
   }).join('');
 }
 {
-  const box = $('#list-body');
+  const box = $('#list-body'), did = {};      // did: 리스트에서 체크할 때 함께 체크된 날들
   const openRow = e => {
     const tx = e.target.closest('.tx'); if (!tx) return false;
     const { c, d } = rkey(tx.closest('.it').dataset.k.split('|')[1]);
@@ -1577,13 +1584,18 @@ function renderList() {
   if (box) {
     box.addEventListener('change', e => {
       const cb = e.target.closest('.ck input'); if (!cb) return;
-      const k = cb.closest('.it').dataset.k, ids = new Set();
-      for (const s of S.plan) if (s.k === k && !s.ok) { s.ok = true; s.okAt = today(); ids.add(s.id); }
+      const k = cb.closest('.it').dataset.k, mine = S.plan.filter(s => s.k === k);
+      if (cb.checked) {
+        did[k] = new Set();
+        for (const s of mine) if (!s.ok) { s.ok = true; s.okAt = today(); did[k].add(s.id); }
+      } else {                                // 체크 풀기: 방금 함께 체크된 날만. 모르면 마지막으로 체크한 날에 체크된 것만 (그 전에 따로 끝낸 날은 그대로)
+        const last = mine.map(s => s.okAt || '').sort().pop();
+        let back = mine.filter(s => did[k] && did[k].has(s.id));
+        if (!back.length) back = mine.filter(s => (s.okAt || '') === last);
+        for (const s of back) { s.ok = false; delete s.okAt; }
+        delete did[k];
+      }
       save(); renderAll();
-      toast('체크했어요', { t: '되돌리기', f: () => {
-        for (const s of S.plan) if (ids.has(s.id)) { s.ok = false; delete s.okAt; }
-        save(); renderAll();
-      } });
     });
     box.addEventListener('click', openRow);
     box.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('tx')) { e.preventDefault(); openRow(e); } });
