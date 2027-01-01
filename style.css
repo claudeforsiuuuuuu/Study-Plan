@@ -57,7 +57,7 @@ h1, h2, h3, p { margin: 0; }
 #nav {
   position: fixed; z-index: 30; left: 0; right: 0; bottom: 0;
   height: calc(var(--nav) + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom);
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
   background: var(--sf); border-top: 1px solid var(--line);
 }
 #nav button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--mut); font-size: 12px; font-weight: 600; }
@@ -383,7 +383,7 @@ select.fld { -webkit-appearance: none; appearance: none; padding-right: 34px; ba
 /* ----- 가로 모드(높이가 낮은 화면): 메뉴를 왼쪽 세로 막대로 ----- */
 @media (orientation: landscape) and (max-height: 560px) {
   :root { --hh: 44px; --rail: calc(78px + env(safe-area-inset-left)); --tw: 26px; }
-  #nav { top: 0; bottom: 0; right: auto; width: var(--rail); height: auto; padding: env(safe-area-inset-top) 0 0 env(safe-area-inset-left); grid-template-columns: none; grid-template-rows: repeat(4, minmax(0, 76px)); align-content: center; border-top: 0; border-right: 1px solid var(--line); }
+  #nav { top: 0; bottom: 0; right: auto; width: var(--rail); height: auto; padding: env(safe-area-inset-top) 0 0 env(safe-area-inset-left); grid-template-columns: none; grid-template-rows: repeat(5, minmax(0, 76px)); align-content: center; border-top: 0; border-right: 1px solid var(--line); }
   main { padding-bottom: 20px; }
   .top { position: static; padding-top: calc(6px + env(safe-area-inset-top)); padding-left: 14px; }
   #v-plan .top { position: sticky; }
@@ -421,6 +421,16 @@ label.add { cursor: pointer; }
 .fn small { font-size: 12px; color: var(--mut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fl-empty { font-size: 14px; color: var(--mut); padding: 6px 0 2px; }
 textarea.memo { min-height: 120px; line-height: 1.5; }
+/* 메모장 */
+.nt h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nt .pv { font-size: 14px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.pbody.nb { display: flex; flex-direction: column; padding-top: 12px; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+.pbody.nb > * { width: 100%; }
+.nt-t, .nt-b { display: block; border: 0; background: transparent; color: var(--ink); padding: 6px 2px; border-radius: 0; }
+.nt-t:focus, .nt-b:focus { outline: none; }
+.nt-t { flex: none; font-size: 22px; font-weight: 800; border-bottom: 1px solid var(--line); }
+.nt-b { flex: 1 0 160px; margin-top: 8px; font-size: 16px; line-height: 1.6; resize: none; }
+.nt-t::placeholder, .nt-b::placeholder { color: var(--mut); opacity: .7; }
 .pbody.fv { overflow: auto; padding: 0; background: var(--sf2); }
 .pbody.fv > * { max-width: none; }
 .fv-msg { padding: 48px 20px; text-align: center; color: var(--mut); font-size: 15px; line-height: 1.5; }

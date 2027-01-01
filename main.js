@@ -2,11 +2,11 @@
 {
 /* =====================================================================
    자기주도 학습 플래너
-   1) 캘린더(학원 시간표 + 8교시/야자)  2) 공부 계획  3) 개인 공부  4) 리스트
+   1) 캘린더(학원 시간표 + 8교시/야자)  2) 공부 계획  3) 개인 공부  4) 리스트  5) 메모장
    데이터는 이 기기(브라우저)의 localStorage 에 저장됩니다.
    ===================================================================== */
 
-const APP_VER = '1.7.2';
+const APP_VER = '1.8.0';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
@@ -133,6 +133,7 @@ function load(obj) {
   S.set = Object.assign({}, DEF_SET, S.set || {});
   if (!Array.isArray(S.per)) S.per = [];
   if (!Array.isArray(S.plan)) S.plan = [];
+  if (!Array.isArray(S.notes)) S.notes = [];           // 메모장: [{ id, t: 제목, b: 내용, c: 만든 때, at: 고친 때 }]
   if (!S.mt || typeof S.mt !== 'object') S.mt = {};    // 기록 조각별 마지막으로 바뀐 시각 (기기 연동용)
   if (!S.eh || typeof S.eh !== 'object') S.eh = {};    // 기록 조각별 해시 (바뀐 것 찾기용)
   useTT(S.tt);
@@ -143,12 +144,13 @@ function save() {
   try { localStorage.setItem(KEY, JSON.stringify(S)); storeOk = true; }
   catch (e) { storeOk = false; }
 }
-/* 기록을 조각으로 나눔: 수업 기록, 8교시·야자, 개인 공부, 설정, 계획, 체크 */
+/* 기록을 조각으로 나눔: 수업 기록, 8교시·야자, 개인 공부, 메모장, 설정, 계획, 체크 */
 function entries() {
   const e = {};
   for (const k in S.rec) e['r/' + k] = S.rec[k];
   for (const k in S.slot) e['s/' + k] = S.slot[k];
   for (const p of S.per) e['p/' + p.id] = p;
+  for (const n of S.notes) e['n/' + n.id] = n;
   e.set = S.set;
   if (S.tt) e.tt = S.tt;
   e.plan = { g: S.planSig || '', l: S.plan.map(({ ok, okAt, ...x }) => x) };
@@ -578,14 +580,16 @@ async function push(ut) {          // 그사이 다른 기기가 저장했으면
 /* 조각 목록 → 화면에서 쓰는 기록 */
 function fromEntries(E) {
   S.rec = {}; S.slot = {};
-  const per = [], cs = {};
+  const per = [], notes = [], cs = {};
   for (const k in E) {
     if (k.startsWith('r/')) S.rec[k.slice(2)] = E[k];
     else if (k.startsWith('s/')) S.slot[k.slice(2)] = E[k];
     else if (k.startsWith('p/')) per.push(E[k]);
+    else if (k.startsWith('n/')) notes.push(E[k]);
     else if (k.startsWith('c/')) cs[k.slice(2)] = E[k];
   }
   S.per = per.sort((a, b) => String(a.created || '').localeCompare(String(b.created || '')) || (a.id < b.id ? -1 : 1));
+  S.notes = notes;
   S.set = Object.assign({}, DEF_SET, E.set || {});
   if (E.tt) S.tt = E.tt; else delete S.tt;
   useTT(S.tt);
@@ -624,14 +628,14 @@ function applyRemote(R) {
 /* 이 기기에서 처음 로그인했을 때 */
 async function firstLink(R) {
   if (R) {
-    const has = Object.keys(S.rec).length || Object.keys(S.slot).length || S.per.length;
+    const has = Object.keys(S.rec).length || Object.keys(S.slot).length || S.per.length || S.notes.length;
     if (!has) S.mt = {};             // 이 기기는 비어 있음 → 계정 기록을 그대로 받음
     else {
       const v = await ask('이 기기에도 기록이 있어요', `계정(${acct.email})에 저장된 기록과 이 기기의 기록을 어떻게 할까요?`, [
         { t: '둘 다 합치기', v: 'merge', cls: 'pri' }, { t: '계정 기록만 쓰기 (이 기기 기록은 지움)', v: 'remote' }, { t: '취소 (로그아웃)', v: null, cls: 'plain' }]);
       if (!v) { acct = null; saveAcct(); return false; }
       if (v === 'merge') { for (const k of Object.keys({ ...S.mt, ...entries() })) S.mt[k] = 1; }   // 겹치면 계정 기록 우선
-      else { S.rec = {}; S.slot = {}; S.per = []; S.plan = []; S.mt = {}; }
+      else { S.rec = {}; S.slot = {}; S.per = []; S.plan = []; S.notes = []; S.mt = {}; }
     }
   }
   acct.linked = true; saveAcct();
@@ -652,7 +656,8 @@ function sync() {
         if (R && applyRemote(R)) changed = true;
         save();
         const rm = R ? R.m : {};
-        if (R && !Object.keys(S.mt).some(k => S.mt[k] > (rm[k] || 0))) { acct.ut = R.ut; break; }
+        // 계정에 없는 조각이 이 기기에 있으면 다시 올림 (그 조각을 모르는 예전 버전 기기가 빼고 저장한 경우)
+        if (R && !Object.keys(S.mt).some(k => S.mt[k] > (rm[k] || 0)) && !Object.keys(entries()).some(k => !(k in R.e))) { acct.ut = R.ut; break; }
         clearTimeout(pushT);
         const ut = await push(R ? R.ut : '');
         if (ut) { acct.ut = ut; break; }
@@ -1590,6 +1595,77 @@ function renderList() {
   }
 }
 
+/* =====================================================================
+   6. 메모장: 자유롭게 적는 메모. 쓰는 동안 자동으로 저장
+   ===================================================================== */
+const NOTE_MAX = 20000;
+function renderNotes() {
+  const box = $('#note-body'); if (!box) return;
+  if (!S.notes.length) { box.innerHTML = '<div class="blank"><h3>메모가 없어요</h3><p>오른쪽 위 +를 눌러 메모를 만들어 보세요.</p></div>'; return; }
+  const when = at => { const t = new Date(at), d = isNaN(t) ? '' : ds(t); return !d ? '' : d === today() ? `오늘 ${t.getHours() < 12 ? '오전' : '오후'} ${t12(hm(t.getHours() * 60 + t.getMinutes()))}` : mdw(d); };
+  box.innerHTML = [...S.notes].sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')) || (a.id < b.id ? -1 : 1)).map(n => {
+    const ls = String(n.b || '').split('\n').map(x => x.trim()).filter(Boolean);
+    const t = String(n.t || '').trim() || ls.shift() || '';      // 제목이 없으면 첫 줄을 제목으로
+    return `<button type="button" class="pc nt" data-id="${esc(n.id)}"><h3>${esc(t.slice(0, 200))}</h3>${ls.length ? `<p class="pv">${esc(ls.join(' ').slice(0, 300))}</p>` : ''}<p>${when(n.at)}</p></button>`;
+  }).join('');
+}
+function openNote(id) {
+  const src = id ? S.notes.find(n => n.id === id) : null;
+  if (id && !src) return;
+  const key = src ? src.id : uid(), made = (src && src.c) || new Date().toISOString();
+  let base = { t: (src && src.t) || '', b: (src && src.b) || '' }, timer = 0, gone = false;
+  const o = openPage(`
+    <header class="pbar"><button type="button" class="back">${IC.back}<span>뒤로</span></button><h2>${src ? '메모' : '새 메모'}</h2><button type="button" class="act dan" id="n-del" aria-label="메모 지우기">${IC.trash}</button></header>
+    <div class="pbody nb"><input class="nt-t" id="n-t" maxlength="200" placeholder="제목" aria-label="제목" enterkeyhint="next" value="${esc(base.t)}"><textarea class="nt-b" id="n-b" maxlength="${NOTE_MAX}" placeholder="내용" aria-label="내용"></textarea></div>`,
+  { onClose: () => { flush(); document.removeEventListener('visibilitychange', onHide); removeEventListener('pagehide', flush); renderAll(); } });
+  const ti = $('#n-t', o.el), bo = $('#n-b', o.el);
+  bo.value = base.b;
+  // 지금 적힌 글을 저장. 아무것도 없으면 메모를 남기지 않음
+  function flush() {
+    clearTimeout(timer); timer = 0;
+    if (gone || (ti.value === base.t && bo.value === base.b)) return;
+    base = { t: ti.value, b: bo.value };
+    const i = S.notes.findIndex(n => n.id === key);
+    if (!base.t.trim() && !base.b.trim()) { if (i >= 0) S.notes.splice(i, 1); }
+    else {
+      const n = { id: key, t: base.t, b: base.b, c: made, at: new Date().toISOString() };
+      if (i >= 0) S.notes[i] = n; else S.notes.push(n);
+    }
+    save();
+    if (!storeOk) toast('저장 공간이 부족해서 저장하지 못했어요');
+  }
+  const onHide = () => { if (document.hidden) flush(); };
+  document.addEventListener('visibilitychange', onHide); addEventListener('pagehide', flush);
+  const typed = () => { clearTimeout(timer); timer = setTimeout(flush, 500); };
+  ti.addEventListener('input', typed);
+  ti.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); bo.focus(); } });
+  bo.addEventListener('input', () => { typed(); if (bo.value.length >= NOTE_MAX) toast('메모 하나에는 2만 자까지 쓸 수 있어요'); });
+  $('#n-del', o.el).addEventListener('click', async () => {
+    if (ti.value.trim() || bo.value.trim()) {
+      const v = await ask('이 메모를 지울까요?', '지운 메모는 되돌릴 수 없어요.', [{ t: '지우기', v: 'y', cls: 'dan' }, { t: '취소', v: null, cls: 'plain' }]);
+      if (v !== 'y') return;
+    }
+    gone = true; clearTimeout(timer);
+    if (S.notes.some(n => n.id === key)) { S.notes = S.notes.filter(n => n.id !== key); save(); toast('지웠어요'); }
+    finish(o);
+  });
+  // 다른 기기에서 이 메모를 고쳤으면 화면도 바꿈 (여기서 쓰는 중이면 지금 쓰는 글을 그대로 둠)
+  o.refresh = () => {
+    if (gone || ti.value !== base.t || bo.value !== base.b) return;
+    const n = S.notes.find(x => x.id === key);
+    if (n) {
+      if (n.t === base.t && n.b === base.b) return;
+      base = { t: n.t || '', b: n.b || '' };
+      const a = bo.selectionStart; ti.value = base.t; bo.value = base.b; bo.setSelectionRange(a, a);
+    } else if (base.t.trim() || base.b.trim()) { gone = true; finish(o); toast('다른 기기에서 지운 메모예요'); }
+  };
+  if (!src) ti.focus({ preventScroll: true });
+}
+if ($('#note-add')) {
+  $('#note-add').addEventListener('click', () => openNote());
+  $('#note-body').addEventListener('click', e => { const b = e.target.closest('.nt'); if (b) openNote(b.dataset.id); });
+}
+
 const SUBJECTS = Object.keys(COLORS);    // 학원 과목만
 /* 관련 학원 수업: 그 과목의 지난 수업 목록 (최근 것부터) */
 function pastClasses(subj, extra) {
@@ -1853,17 +1929,18 @@ function openSettings(focus) {
     if (!d || typeof d !== 'object' || !d.rec || !Array.isArray(d.plan)) { toast('백업 내용을 읽을 수 없어요'); return; }
     const v = await ask('백업으로 되돌릴까요?', '지금 이 기기에 있는 기록은 백업 내용으로 바뀌어요.', [{ t: '복원하기', v: 'y', cls: 'pri' }, { t: '취소', v: null, cls: 'plain' }]);
     if (v !== 'y') return;
-    const meta = { mt: S.mt, eh: S.eh }, tt = S.tt;   // 연동 정보는 그대로 → 복원한 기록이 가장 최근 기록이 됨
+    const meta = { mt: S.mt, eh: S.eh }, tt = S.tt, notes = S.notes;   // 연동 정보는 그대로 → 복원한 기록이 가장 최근 기록이 됨
     const had = fileRefs();
     load(clone(d)); S.mt = meta.mt; S.eh = meta.eh;
     const keep = fileRefs(); dropFiles([...had.values()].filter(f => !keep.has(f.id)));
     if (!S.tt && tt) { S.tt = tt; useTT(tt); }       // 시간표가 없는 백업이면 지금 시간표를 그대로 둠
+    if (!Array.isArray(d.notes)) S.notes = notes;    // 메모장이 생기기 전 백업이면 지금 메모를 그대로 둠
     o.onClose = () => renderAll();
     finish(o);
     commit('백업을 복원했어요');
   }
   $('#s-reset', el).addEventListener('click', async () => {
-    const v = await ask('모든 기록을 지울까요?', `출결·숙제·링크·파일·메모·개인 공부·계획이 모두 지워지고 되돌릴 수 없어요.${syncOn() ? ' 연동된 다른 기기의 기록도 함께 지워져요.' : ''} 먼저 백업해 두는 걸 추천해요.`, [{ t: '모두 지우기', v: 'y', cls: 'dan' }, { t: '취소', v: null, cls: 'plain' }]);
+    const v = await ask('모든 기록을 지울까요?', `출결·숙제·링크·파일·메모·개인 공부·메모장·계획이 모두 지워지고 되돌릴 수 없어요.${syncOn() ? ' 연동된 다른 기기의 기록도 함께 지워져요.' : ''} 먼저 백업해 두는 걸 추천해요.`, [{ t: '모두 지우기', v: 'y', cls: 'dan' }, { t: '취소', v: null, cls: 'plain' }]);
     if (v !== 'y') return;
     const meta = { mt: S.mt, eh: S.eh }, tt = S.tt;   // 시간표는 기록이 아니라서 남겨 둠
     dropFiles([...fileRefs().values()]);
@@ -2010,7 +2087,7 @@ function setTab(t) {
 }
 $('#nav').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (b) setTab(b.dataset.tab); });
 
-function renderAll() { renderCal(); renderPlan(); renderPer(); renderList(); renderTip(); }
+function renderAll() { renderCal(); renderPlan(); renderPer(); renderList(); renderNotes(); renderTip(); }
 
 // 상단 바 높이 → 캘린더 요일 줄이 그 아래에 붙도록
 {
